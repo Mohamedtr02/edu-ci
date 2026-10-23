@@ -1,0 +1,65 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_SECRET = "dev-only-change-me-please-use-a-long-random-value"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    environment: str = "development"
+    database_url: str = "postgresql+psycopg://edu_user:edu_dev_password@localhost:5433/edu_ci"
+
+    secret_key: str = DEFAULT_SECRET
+    access_token_minutes: int = 60 * 8
+    cookie_secure: bool = False
+    cors_origins: str = "http://localhost:3000"
+
+    # Tuteur IA. Valeurs initiales seulement : l'administrateur change le fournisseur, le modèle
+    # et les clés à tout moment depuis l'interface (stockés chiffrés en base, prioritaires sur .env).
+    ai_provider: str = "local"
+    ai_model: str = ""
+    ai_daily_limit: int = 30
+    anthropic_api_key: str | None = None
+    openai_api_key: str | None = None
+    mistral_api_key: str | None = None
+    gemini_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    groq_api_key: str | None = None
+    custom_api_key: str | None = None
+    custom_base_url: str | None = None
+
+    # Documents pédagogiques déposés par l'administrateur
+    storage_dir: str = str(Path(__file__).resolve().parents[2] / "storage")
+    max_upload_mb: int = 25
+
+    # Mot de passe des comptes de démonstration créés par `python -m app.cli seed`.
+    # À définir sur un hébergement public : sinon le mot de passe documenté (Demo12345!) serait utilisé.
+    seed_password: str | None = None
+
+    @field_validator("database_url")
+    @classmethod
+    def normalize_database_url(cls, v: str) -> str:
+        # Les hébergeurs (Neon, Render…) donnent « postgres:// » ou « postgresql:// » : on force le pilote psycopg 3.
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    if s.environment == "production" and s.secret_key == DEFAULT_SECRET:
+        raise RuntimeError("SECRET_KEY doit être défini en production.")
+    return s
+
+
+settings = get_settings()

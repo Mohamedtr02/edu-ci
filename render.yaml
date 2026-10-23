@@ -1,0 +1,44 @@
+# Déploiement gratuit sur Render (« Blueprint ») : voir docs/DEPLOIEMENT.md.
+# La base PostgreSQL est chez Neon (gratuite, sans expiration) : son adresse est demandée à la création.
+services:
+  - type: web
+    name: edu-ci-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    buildCommand: pip install .
+    # Migrations puis comptes de démonstration (idempotent) à chaque démarrage, puis l'API.
+    startCommand: alembic upgrade head && python -m app.cli seed && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: ENVIRONMENT
+        value: staging
+      - key: DATABASE_URL
+        sync: false # adresse de connexion Neon, collée à la création
+      - key: SEED_PASSWORD
+        sync: false # mot de passe des comptes de démonstration (à choisir, pas Demo12345!)
+      - key: SECRET_KEY
+        generateValue: true # ne plus le changer : il chiffre les clés d'IA enregistrées
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: AI_PROVIDER
+        value: local
+
+  - type: web
+    name: edu-ci-web
+    runtime: node
+    plan: free
+    region: frankfurt
+    rootDir: apps/web
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Adresse publique de l'API ci-dessus. Si Render lui donne une autre adresse
+      # (nom déjà pris), corrige cette valeur puis relance un déploiement du site.
+      - key: API_ORIGIN
+        value: https://edu-ci-api.onrender.com

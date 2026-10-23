@@ -1,0 +1,119 @@
+# Edu-CI — plateforme éducative pour la Côte d'Ivoire
+
+MVP web : **Next.js + TypeScript** (frontend), **FastAPI + SQLAlchemy** (API), **PostgreSQL**, migrations **Alembic**.
+Android (Expo) viendra ensuite en réutilisant la même API.
+
+## Ce que fait le MVP
+
+| Espace | Fonctions |
+|---|---|
+| **Élève** | cours par niveau/matière, exercices corrigés, tuteur IA à indices progressifs, planning manuel et automatique, devoirs avec parcours de préparation J-5 → J, examens blancs chronométrés, progression, calendrier des examens officiels |
+| **Parent** | association à un enfant (acceptée par l'enfant), résultats, devoirs à venir, créneaux de travail imposés, objectif hebdomadaire, disponibilités |
+| **Enseignant** | **une matière par enseignant, un enseignant par matière dans chaque classe** ; classes avec code élèves et code enseignants (les collègues des autres matières rejoignent la classe pour leur discipline), devoirs et examens blancs dans sa matière (préparation obligatoire ou non, recalcul à la modification, historique), résultats de sa matière, création de cours/leçons/exercices |
+| **Administrateur** | comptes (dont la matière des enseignants), **bibliothèque de documents pédagogiques** (cours, sujets d'examen, corrigés) exploitée par le tuteur IA (RAG), **choix du fournisseur d'IA à tout moment** (Anthropic, OpenAI, Mistral, Gemini, DeepSeek, Groq, ou toute API compatible OpenAI), validation des cours, calendrier officiel (une date n'est « officielle » qu'avec une source citée), rappels, statistiques |
+
+Règles de conception respectées : droits vérifiés côté serveur, jamais de suppression silencieuse d'une séance importante (conflits signalés), préparation obligatoire qui ne bloque pas l'accès aux cours, clés d'IA uniquement côté serveur (chiffrées en base), limite quotidienne de messages IA, aucune réponse d'examen blanc accessible pendant l'épreuve.
+
+**Mise en ligne gratuite pour tester (Render + Neon) : voir [docs/DEPLOIEMENT.md](docs/DEPLOIEMENT.md).**
+
+## Démarrage rapide (Windows PowerShell)
+
+Prérequis : Python 3.11+, Node.js 20.9+, Docker Desktop.
+
+```powershell
+cd $HOME\edu-ci
+
+# 1. Base de données
+docker compose -f infra/docker-compose.yml up -d
+
+# 2. API (première fenêtre)
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1          # si bloqué : Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+pip install -e ".[dev]"
+Copy-Item .env.example .env
+alembic upgrade head                   # crée les tables
+python -m app.cli seed                 # données de démonstration
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# 3. Site (deuxième fenêtre)
+cd $HOME\edu-ci\apps\web
+npm install
+npm run dev
+```
+
+Ouvrir <http://localhost:3000>. Documentation interactive de l'API : <http://127.0.0.1:8000/docs>.
+
+macOS / Linux : mêmes commandes, avec `source .venv/bin/activate` et `cp` à la place de `Copy-Item`.
+
+### Comptes de démonstration
+
+Mot de passe commun : `Demo12345!` (démo uniquement ; le seed refuse de s'exécuter si `ENVIRONMENT=production`).
+
+| Profil | E-mail |
+|---|---|
+| Élève (3ème) | `eleve@example.com` |
+| Parent (déjà associé à l'élève) | `parent@example.com` |
+| Enseignant de mathématiques (professeur principal de la classe démo) | `prof@example.com` |
+| Enseignante de français (même classe) | `prof.francais@example.com` |
+| Administrateur | `admin@example.com` |
+
+Code élèves de la classe de démonstration : `DEMO3A`. Le code enseignants est affiché par `python -m app.cli seed` et dans la page de la classe.
+
+## Architecture
+
+```
+navigateur ── http://localhost:3000 ──▶ Next.js ── /api/* (proxy) ──▶ FastAPI :8000 ──▶ PostgreSQL (127.0.0.1:5433)
+                                                                        └──▶ fournisseur d'IA choisi par l'administrateur
+```
+
+Le navigateur ne parle qu'à Next.js : `/api/*` est relayé vers FastAPI (`apps/web/next.config.mjs`). La session est un cookie `httpOnly` same-origin (pas de jeton dans `localStorage`, pas de CORS en usage normal). L'API accepte aussi `Authorization: Bearer` pour les clients mobiles.
+
+```
+backend/app/
+  api/v1/        routes (auth, catalog, assignments, planning, mock_exams, classes, links, ai, official, admin…)
+  services/      règles métier : planner (moteur de planning), preparation (parcours J-5→J), progress, access,
+                 ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
+  models/        modèles SQLAlchemy        migrations/   Alembic
+  core/          config, sécurité (argon2, JWT), dépendances d'autorisation
+  tests/         64 tests (pytest)
+apps/web/src/
+  app/           pages (App Router) : publiques + groupe (app) authentifié
+  components/    AppShell, UI, TutorChat      lib/  api, auth, hooks, formats
+```
+
+Heures : la Côte d'Ivoire est en UTC+0 sans heure d'été ; l'API stocke des dates « naïves » en UTC et le frontend les affiche toujours en UTC.
+
+## Commandes utiles
+
+```powershell
+# Tests backend (SQLite en mémoire par défaut)
+cd backend; python -m pytest -q
+# … ou contre PostgreSQL
+docker exec edu-ci-db createdb -U edu_user edu_ci_test   # une fois
+$env:TEST_DATABASE_URL="postgresql+psycopg://edu_user:edu_dev_password@127.0.0.1:5433/edu_ci_test"; python -m pytest -q
+
+# Migrations
+alembic revision --autogenerate -m "description"; alembic upgrade head; alembic check
+
+# Frontend
+cd apps/web; npm run typecheck; npm run build
+
+# Administration
+python -m app.cli create-admin vous@domaine.ci      # crée un administrateur
+python -m app.cli reminders                          # rappels du jour (à planifier 1×/jour)
+```
+
+## Tuteur IA et documents pédagogiques (RAG)
+
+**Documents.** L'administrateur dépose des cours, des sujets d'examen et leurs corrigés (PDF contenant du texte, Word, TXT, Markdown ; 25 Mo max) dans *Administration → Documents pédagogiques*, avec matière, niveau, examen et année. Le texte est extrait, découpé en passages et indexé en tâche de fond. Les PDF scannés (images sans texte) sont refusés avec un message explicite : la reconnaissance de caractères n'est pas prise en charge. Les fichiers sont stockés dans `backend/storage/` (`STORAGE_DIR`), à sauvegarder avec la base.
+
+**Recherche.** À chaque question, le tuteur cherche les passages les plus proches dans les documents de la matière et du niveau de l'élève : par mots-clés (BM25, toujours actif, gratuit) et, si un modèle d'embeddings est configuré, par le sens. Ces passages sont transmis au modèle, qui cite ses sources ; l'élève voit les sources sous chaque réponse. La page des documents permet de tester ce que le tuteur retrouvera pour une question donnée.
+
+**Fournisseur d'IA, modifiable à tout moment.** Dans *Administration → Intelligence artificielle* : saisir les clés API (chiffrées en base avec une clé dérivée de `SECRET_KEY` — si elle change, il faut ressaisir les clés), choisir le fournisseur et le modèle (bouton « Charger » pour lister les modèles, « Tester » pour vérifier), le modèle d'embeddings et la limite de messages par élève et par jour. Le changement s'applique au message suivant. Fournisseurs : Anthropic (SDK officiel), OpenAI, Mistral, Gemini, DeepSeek, Groq, et « Autre » pour toute API compatible OpenAI (OpenRouter, Ollama en local…). Les variables `*_API_KEY` de `backend/.env` restent possibles comme valeurs initiales ; une clé saisie dans l'interface est prioritaire.
+
+Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indices progressifs sur les exercices et citation des passages des documents. Si le fournisseur actif tombe en panne, le tuteur repasse automatiquement en mode local pour ne pas laisser l'élève sans réponse. Changer de modèle d'embeddings impose de réindexer les documents (bouton prévu).
+
+## Avant toute mise en production
+
+Voir [docs/MVP.md](docs/MVP.md) (section « Avant la production »). En résumé : `SECRET_KEY` long et aléatoire, `ENVIRONMENT=production`, `COOKIE_SECURE=true` derrière HTTPS, mot de passe PostgreSQL propre, sauvegardes testées, limitation de débit partagée (la limite de connexion actuelle est en mémoire), relecture juridique de la confidentialité (données de mineurs) et validation pédagogique des cours.

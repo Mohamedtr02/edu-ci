@@ -1,0 +1,155 @@
+"use client";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { useChild } from "@/lib/child";
+import { ROLE_LABEL } from "@/lib/format";
+import { useApi } from "@/lib/hooks";
+import type { Role, Subject } from "@/lib/types";
+import { Loading } from "./ui";
+
+const NAV: Record<Role, { href: string; label: string }[]> = {
+  student: [
+    { href: "/dashboard", label: "Tableau de bord" },
+    { href: "/courses", label: "Cours" },
+    { href: "/tutor", label: "Tuteur IA" },
+    { href: "/planning", label: "Planning" },
+    { href: "/assignments", label: "Devoirs" },
+    { href: "/mock-exams", label: "Examens blancs" },
+    { href: "/exams", label: "Examens officiels" },
+    { href: "/progress", label: "Progression" },
+    { href: "/classes", label: "Ma classe" },
+    { href: "/family", label: "Parents" },
+  ],
+  parent: [
+    { href: "/dashboard", label: "Tableau de bord" },
+    { href: "/planning", label: "Planning & contraintes" },
+    { href: "/assignments", label: "Devoirs" },
+    { href: "/progress", label: "Résultats" },
+    { href: "/exams", label: "Examens officiels" },
+    { href: "/family", label: "Mes enfants" },
+  ],
+  teacher: [
+    { href: "/dashboard", label: "Tableau de bord" },
+    { href: "/classes", label: "Classes" },
+    { href: "/assignments", label: "Devoirs" },
+    { href: "/teacher/content", label: "Mes cours" },
+    { href: "/mock-exams", label: "Examens blancs" },
+    { href: "/courses", label: "Catalogue" },
+    { href: "/exams", label: "Examens officiels" },
+  ],
+  admin: [
+    { href: "/dashboard", label: "Administration" },
+    { href: "/admin/documents", label: "Documents pédagogiques" },
+    { href: "/admin/ai", label: "Intelligence artificielle" },
+    { href: "/courses", label: "Catalogue & validation" },
+    { href: "/exams", label: "Calendrier officiel" },
+  ],
+};
+
+export default function AppShell({ children }: { children: React.ReactNode }) {
+  const { user, loading, logout } = useAuth();
+  const { children: kids, childId, setChildId } = useChild();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  const subjects = useApi<Subject[]>(user?.role === "teacher" ? "/subjects" : null);
+  const mySubject = subjects.data?.find((s) => s.id === user?.subject_id)?.name;
+
+  useEffect(() => {
+    if (!loading && !user) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+  }, [loading, user, router, pathname]);
+
+  useEffect(() => setOpen(false), [pathname]);
+
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    const poll = () =>
+      api<{ count: number }>("/notifications/unread-count")
+        .then((r) => alive && setUnread(r.count))
+        .catch(() => {});
+    poll();
+    const t = setInterval(poll, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [user, pathname]);
+
+  if (loading || !user) {
+    return (
+      <div className="main">
+        <Loading />
+      </div>
+    );
+  }
+
+  const items = NAV[user.role];
+  return (
+    <div className="shell">
+      <div className="topbar">
+        <Link href="/dashboard" className="brand" style={{ margin: 0 }}>
+          <span className="brand-mark">E</span> Edu-CI
+        </Link>
+        <div className="row">
+          <Link href="/notifications" className="btn sm" aria-label={`Notifications, ${unread} non lues`}>
+            🔔 {unread > 0 && <span className="dot">{unread}</span>}
+          </Link>
+          <button className="btn sm" onClick={() => setOpen(true)} aria-label="Ouvrir le menu">
+            ☰
+          </button>
+        </div>
+      </div>
+      {open && <div className="scrim" onClick={() => setOpen(false)} />}
+      <aside className={`sidebar ${open ? "open" : ""}`} aria-label="Navigation">
+        <Link href="/dashboard" className="brand">
+          <span className="brand-mark">E</span> Edu-CI
+        </Link>
+        <nav className="nav">
+          {items.map((i) => (
+            <Link key={i.href} href={i.href} aria-current={pathname === i.href || (i.href !== "/dashboard" && pathname.startsWith(i.href + "/")) ? "page" : undefined}>
+              {i.label}
+            </Link>
+          ))}
+          <Link href="/notifications" aria-current={pathname === "/notifications" ? "page" : undefined}>
+            Notifications {unread > 0 && <span className="dot">{unread}</span>}
+          </Link>
+        </nav>
+        <div className="sidebar-foot stack tight">
+          {user.role === "parent" && kids.length > 0 && (
+            <label className="field small">
+              Enfant suivi
+              <select value={childId ?? ""} onChange={(e) => setChildId(Number(e.target.value))}>
+                {kids.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div>
+            <strong>{user.full_name}</strong>
+            <div className="muted small">{ROLE_LABEL[user.role]}{mySubject && ` · ${mySubject}`}</div>
+          </div>
+          <button
+            className="btn sm"
+            onClick={async () => {
+              await logout();
+              router.replace("/");
+            }}
+          >
+            Se déconnecter
+          </button>
+        </div>
+      </aside>
+      <main className="main" id="contenu">
+        {children}
+      </main>
+    </div>
+  );
+}

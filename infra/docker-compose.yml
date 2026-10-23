@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:17
+    container_name: edu-ci-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-edu_ci}
+      POSTGRES_USER: ${POSTGRES_USER:-edu_user}
+      # Valeur de développement local uniquement. Ne jamais réutiliser en production.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-edu_dev_password}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - edu_ci_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-edu_user} -d $${POSTGRES_DB:-edu_ci}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  edu_ci_pgdata:

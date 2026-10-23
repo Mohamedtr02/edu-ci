@@ -1,0 +1,32 @@
+[project]
+name = "edu-ci-backend"
+version = "0.3.0"
+description = "API de la plateforme éducative Edu-CI"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi[standard]>=0.115",
+  "sqlalchemy>=2.0",
+  "psycopg[binary]>=3.2",
+  "alembic>=1.13",
+  "pydantic-settings>=2.4",
+  "email-validator>=2.2",
+  "argon2-cffi>=23.1",
+  "PyJWT>=2.9",
+  "python-dotenv>=1.0",
+  # IA : fournisseur Anthropic (SDK officiel) ; les autres passent par httpx (API compatible OpenAI)
+  "anthropic>=1.0",
+  "httpx>=0.27",
+  "cryptography>=43",
+  # Documents pédagogiques (RAG)
+  "pypdf>=5.0",
+  "python-docx>=1.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["app/tests"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
