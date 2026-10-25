@@ -2,6 +2,7 @@
 
 POST /compile : source principal + fichiers (images) + figures TikZ
              -> PDF, erreurs avec numéro de ligne, journal, figures en SVG.
+POST /figures : figures TikZ seules (aperçu de l'éditeur) -> SVG ou message d'erreur pour chacune.
 
 Sécurité : Tectonic en mode --untrusted (pas de \\write18 ni de chemins de recherche externes),
 dossier temporaire par compilation, chemins de fichiers vérifiés, durée limitée, une seule
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field
 
 TOKEN = os.environ.get("COMPILER_TOKEN", "")
 TIMEOUT = int(os.environ.get("COMPILE_TIMEOUT", "240"))
+FIGURES_TIMEOUT = 120  # aperçu : au-delà, les figures restantes sont signalées
 MAX_FILES_BYTES = 30 * 1024 * 1024
 CLS = Path(__file__).with_name("educi.cls")
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_\-. /]+$")
@@ -43,6 +45,14 @@ _lock = threading.BoundedSemaphore(1)  # offre gratuite : un seul processeur par
 class InFile(BaseModel):
     path: str = Field(max_length=200)
     data_b64: str
+
+
+class FiguresIn(BaseModel):
+    """Figures TikZ seules, pour l'aperçu de l'éditeur (sans compiler toute la leçon)."""
+
+    files: list[InFile] = Field(default_factory=list, max_length=60)
+    figures: list[str] = Field(default_factory=list, max_length=40)
+    figure_preamble: str = Field(default="", max_length=20_000)
 
 
 class CompileIn(BaseModel):
@@ -89,42 +99,94 @@ def health():
     return {"status": "ok", "tectonic": shutil.which("tectonic") is not None}
 
 
+def _check_token(token: str) -> None:
+    if not TOKEN or token != TOKEN:
+        raise HTTPException(status_code=401, detail="Jeton de compilation invalide.")
+
+
+def _write_files(work: Path, files: list[InFile]) -> None:
+    if sum(len(f.data_b64) * 3 // 4 for f in files) > MAX_FILES_BYTES:
+        raise HTTPException(status_code=413, detail="Fichiers trop volumineux.")
+    shutil.copy(CLS, work / "educi.cls")
+    for f in files:
+        target = work / _safe(f.path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(base64.b64decode(f.data_b64))
+
+
+def _figures_doc(preamble: str, figures: list[str]) -> str:
+    return FIGURE_HEADER + preamble + "\n\\begin{document}\n" + "\n".join(figures) + "\n\\end{document}\n"
+
+
+def _svgs(work: Path, name: str, count: int) -> list[str | None]:
+    """Une page du PDF par figure (classe standalone) -> un SVG par page."""
+    out: list[str | None] = [None] * count
+    if not (work / f"{name}.pdf").exists():
+        return out
+    try:
+        _run(["mutool", "draw", "-q", "-F", "svg", "-o", f"{name}-%d.svg", f"{name}.pdf"], work, 60)
+    except subprocess.TimeoutExpired:
+        return out
+    for i in range(count):
+        svg = work / f"{name}-{i + 1}.svg"
+        if svg.exists():
+            out[i] = svg.read_text(errors="replace")
+    return out
+
+
+def _render_figures(work: Path, figures: list[str], preamble: str, deadline: float) -> tuple[list[str | None], list[str | None]]:
+    """Compile les figures ensemble ; si l'une est fautive, les recompile une par une pour isoler l'erreur.
+    Renvoie (SVG ou None, message d'erreur ou None) pour chaque figure."""
+    if not figures:
+        return [], []
+    left = lambda: max(10, int(deadline - time.monotonic()))  # noqa: E731
+    (work / "figures.tex").write_text(_figures_doc(preamble, figures), encoding="utf-8")
+    ok, _, errors = _tectonic(work, "figures.tex", left())
+    if ok:
+        svgs = _svgs(work, "figures", len(figures))
+        return svgs, [None if s else "Conversion en image impossible." for s in svgs]
+    if len(figures) == 1:
+        return [None], [_first_error(errors)]
+    svgs: list[str | None] = []
+    messages: list[str | None] = []
+    for i, fig in enumerate(figures):
+        if time.monotonic() > deadline:
+            svgs.append(None)
+            messages.append("Temps de compilation dépassé.")
+            continue
+        name = f"fig{i}"
+        (work / f"{name}.tex").write_text(_figures_doc(preamble, [fig]), encoding="utf-8")
+        ok, _, errors = _tectonic(work, f"{name}.tex", left())
+        svg = _svgs(work, name, 1)[0] if ok else None
+        svgs.append(svg)
+        messages.append(None if svg else _first_error(errors))
+    return svgs, messages
+
+
+def _first_error(errors: list[dict]) -> str:
+    if not errors:
+        return "Erreur de compilation."
+    e = errors[0]
+    # Ligne comptée dans le document des figures : peu parlante pour l'auteur, on ne garde que le message.
+    return e["message"]
+
+
 @app.post("/compile")
 def compile_latex(data: CompileIn, x_compiler_token: str = Header(default="")):
-    if not TOKEN or x_compiler_token != TOKEN:
-        raise HTTPException(status_code=401, detail="Jeton de compilation invalide.")
-    total = sum(len(f.data_b64) * 3 // 4 for f in data.files)
-    if total > MAX_FILES_BYTES:
-        raise HTTPException(status_code=413, detail="Fichiers trop volumineux.")
+    _check_token(x_compiler_token)
     if not _lock.acquire(timeout=TIMEOUT + 30):
         raise HTTPException(status_code=503, detail="Service de compilation occupé, réessaie dans un instant.")
     started = time.monotonic()
     try:
         with tempfile.TemporaryDirectory(prefix="educi-") as tmp:
             work = Path(tmp)
-            shutil.copy(CLS, work / "educi.cls")
+            _write_files(work, data.files)
             (work / "main.tex").write_text(data.main, encoding="utf-8")
-            for f in data.files:
-                target = work / _safe(f.path)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(base64.b64decode(f.data_b64))
             ok, log, errors = _tectonic(work, "main.tex", TIMEOUT)
             pdf = (work / "main.pdf").read_bytes() if ok and (work / "main.pdf").exists() else None
-
             figures: list[str | None] = [None] * len(data.figures)
             if data.figures and ok:
-                doc = FIGURE_HEADER + data.figure_preamble + "\n\\begin{document}\n" + "\n".join(data.figures) + "\n\\end{document}\n"
-                (work / "figures.tex").write_text(doc, encoding="utf-8")
-                fig_ok, _, _ = _tectonic(work, "figures.tex", max(30, TIMEOUT - int(time.monotonic() - started)))
-                if fig_ok and (work / "figures.pdf").exists():
-                    try:
-                        _run(["mutool", "draw", "-q", "-F", "svg", "-o", "fig-%d.svg", "figures.pdf"], work, 60)
-                    except subprocess.TimeoutExpired:
-                        pass
-                    for i in range(len(data.figures)):
-                        svg = work / f"fig-{i + 1}.svg"
-                        if svg.exists():
-                            figures[i] = svg.read_text(errors="replace")
+                figures, _ = _render_figures(work, data.figures, data.figure_preamble, started + TIMEOUT)
             return {
                 "ok": ok and pdf is not None,
                 "pdf_b64": base64.b64encode(pdf).decode() if pdf else None,
@@ -133,5 +195,22 @@ def compile_latex(data: CompileIn, x_compiler_token: str = Header(default="")):
                 "figures": figures,
                 "seconds": round(time.monotonic() - started, 1),
             }
+    finally:
+        _lock.release()
+
+
+@app.post("/figures")
+def compile_figures(data: FiguresIn, x_compiler_token: str = Header(default="")):
+    """Figures seules (aperçu de l'éditeur) : SVG et message d'erreur pour chacune."""
+    _check_token(x_compiler_token)
+    if not _lock.acquire(timeout=TIMEOUT + 30):
+        raise HTTPException(status_code=503, detail="Service de compilation occupé, réessaie dans un instant.")
+    started = time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(prefix="educi-fig-") as tmp:
+            work = Path(tmp)
+            _write_files(work, data.files)
+            svgs, messages = _render_figures(work, data.figures, data.figure_preamble, started + FIGURES_TIMEOUT)
+            return {"figures": svgs, "errors": messages, "seconds": round(time.monotonic() - started, 1)}
     finally:
         _lock.release()

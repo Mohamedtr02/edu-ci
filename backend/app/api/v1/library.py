@@ -14,6 +14,7 @@ from app.db.session import get_db
 from app.models import (
     ClassMembership,
     Course,
+    FigureRender,
     LatexBuild,
     Lesson,
     LessonAsset,
@@ -26,7 +27,8 @@ from app.models import (
 )
 from app.services.access import teacher_class_ids, teacher_subject_in_class
 from app.services import blob_storage
-from app.services.latex_build import build_out, compiler_enabled, request_build, run_build
+from app.services.figure_preview import request_figures, run_figures
+from app.services.latex_build import build_out, compiler_enabled, figure_preamble, request_build, run_build
 from app.services.lesson_files import copy_asset, is_text, read_project, store_asset, text_includes
 from app.services.latex_lesson import iter_blocks, parse_lesson, public_blocks, source_hash, template
 from app.services.lessons import (
@@ -243,6 +245,33 @@ def preview(data: PreviewIn, user: User = Depends(staff), db: Session = Depends(
         if b["type"] == "image":
             b["asset_id"] = assets.get(b["path"])
     return {"meta": parsed.meta, "blocks": parsed.blocks, "warnings": parsed.warnings}
+
+
+@router.post("/latex/figures")
+def preview_figures(data: PreviewIn, background: BackgroundTasks, user: User = Depends(staff), db: Session = Depends(get_db)):
+    """Figures TikZ de l'aperçu : servies depuis le cache, ou compilées seules en tâche de fond (quelques secondes).
+    L'éditeur rappelle cette route tant qu'une figure est « pending »."""
+    assets: dict[str, int] = {}
+    includes: dict[str, str] = {}
+    if data.lesson_id:
+        lesson = db.get(Lesson, data.lesson_id)
+        if lesson and can_edit(user, lesson):
+            assets = active_assets(db, lesson.id)
+            includes = text_includes(db, lesson.id)
+    sources = parse_lesson(data.source, set(assets), includes).figure_sources
+    figures, todo = request_figures(db, data.source, sources)
+    if todo:
+        background.add_task(run_figures, todo, figure_preamble(data.source), list(assets.values()))
+    return {"figures": figures}
+
+
+@router.get("/latex/figures/{key}")
+def preview_figure(key: str, user: User = Depends(staff), db: Session = Depends(get_db)):
+    row = db.get(FigureRender, key)
+    if row is None or row.status != "ready" or not row.svg:
+        raise HTTPException(status_code=404, detail="Figure indisponible.")
+    # Affichée via <img> : le SVG ne peut pas exécuter de script ; la politique de sécurité l'interdit en plus.
+    return Response(row.svg, media_type="image/svg+xml", headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", "Cache-Control": "private, max-age=86400"})
 
 
 @router.post("/lessons/{lesson_id}/compile")

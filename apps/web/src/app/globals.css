@@ -246,6 +246,7 @@ th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-s
 .lx-figure img { max-width: 100%; height: auto; background: #fff; border-radius: 6px; }
 .lx-figure figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 0.3rem; }
 .lx-placeholder { border: 1px dashed var(--line); border-radius: 8px; padding: 1rem; color: var(--muted); font-size: 0.9rem; }
+.lx-placeholder.lx-fig-error { border-color: var(--danger); color: var(--danger); text-align: left; }
 .lx-raw { white-space: pre-wrap; font-size: 0.85rem; }
 .lx-rawblock pre { white-space: pre-wrap; font-size: 0.8rem; background: var(--surface-2); padding: 0.5rem; border-radius: 8px; overflow-x: auto; }
 .lx-qcm { border-left: 4px solid var(--primary); }

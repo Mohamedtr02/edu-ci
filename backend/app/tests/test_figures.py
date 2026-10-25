@@ -168,3 +168,71 @@ def test_tutor_shows_matching_tables(seeded, make_admin, make_user, monkeypatch)
     r = student.post("/ai/chat", {"message": "Comment lire le tableau de variations de la dérivation ?", "mode": "comprendre"}).json()
     figs = [i for i in r["illustrations"] if i["type"] == "tikz"]
     assert figs and figs[0]["summary"].startswith("tableau : x = -∞, 0, +∞")
+
+
+# --- Figures dans l'aperçu, sans compiler le PDF -----------------------------------------------------------
+
+
+def preview_source(*figures: str) -> str:
+    return "\\documentclass{educi}\n\\lecon{Figures}\n\\begin{document}\n" + "\n".join(figures) + "\n\\end{document}\n"
+
+
+def test_preview_figures_are_compiled_alone_and_cached(seeded, make_admin, make_user, monkeypatch):
+    import httpx
+
+    import app.services.figure_preview as fp
+    import app.services.latex_build as lb
+
+    monkeypatch.setattr(lb.settings, "compiler_url", "https://compilateur.example")
+    monkeypatch.setattr(lb.settings, "compiler_token", "jeton")
+    calls = []
+
+    def fake_post(url, **kw):
+        calls.append((url, kw["json"]["figures"]))
+        figs = kw["json"]["figures"]
+        svgs = [None if "\\erreur" in f else f"<svg xmlns='http://www.w3.org/2000/svg'><!--{i}--></svg>" for i, f in enumerate(figs)]
+        return httpx.Response(200, json={"figures": svgs, "errors": ["Undefined control sequence" if s is None else None for s in svgs]})
+
+    monkeypatch.setattr(fp.httpx, "post", fake_post)
+    admin = make_admin()
+    broken = "\\begin{tikzpicture}\\erreur\\end{tikzpicture}"
+    src = preview_source(GEOMETRY, TABLE, broken)
+    first = admin.post("/latex/figures", {"source": src}).json()["figures"]
+    # première demande : « pending », compilées en tâche de fond (exécutée par le client de test après la réponse)
+    assert [f["status"] for f in first] == ["pending"] * 3 and calls[0][0].endswith("/figures") and len(calls[0][1]) == 3
+    second = admin.post("/latex/figures", {"source": src}).json()["figures"]
+    assert [f["status"] for f in second] == ["ready", "ready", "error"] and second[2]["error"] == "Undefined control sequence"
+    assert len(calls) == 1  # rien n'est recompilé
+    svg = admin.get(f"/latex/figures/{second[0]['key']}")
+    assert svg.status_code == 200 and svg.headers["content-type"].startswith("image/svg+xml") and "default-src 'none'" in svg.headers["content-security-policy"]
+    # une seule figure modifiée : seule elle repart au compilateur
+    changed = admin.post("/latex/figures", {"source": preview_source(GEOMETRY.replace("$I$", "$J$"), TABLE, broken)}).json()["figures"]
+    assert [f["status"] for f in changed] == ["pending", "ready", "error"] and len(calls[1][1]) == 1
+    # changer le préambule (macros, couleurs) change toutes les figures
+    admin.post("/latex/figures", {"source": src.replace("\\lecon{Figures}", "\\lecon{Figures}\n\\definecolor{c}{HTML}{FF0000}")})
+    assert len(calls[2][1]) == 3
+    # réservé à l'équipe pédagogique
+    student = make_user("student")
+    assert student.post("/latex/figures", {"source": src}).status_code == 403
+    assert student.get(f"/latex/figures/{second[0]['key']}").status_code == 403
+    assert admin.get("/latex/figures/" + "0" * 64).status_code == 404
+
+
+def test_preview_figures_without_compiler_or_when_it_sleeps(seeded, make_admin, monkeypatch, db):
+    import httpx
+
+    import app.services.figure_preview as fp
+    import app.services.latex_build as lb
+    from app.models import FigureRender
+
+    admin = make_admin()
+    src = preview_source(GEOMETRY)
+    assert admin.post("/latex/figures", {"source": src}).json()["figures"] == [{"key": None, "status": "disabled", "error": None}]
+    assert admin.post("/latex/figures", {"source": preview_source()}).json()["figures"] == []
+    monkeypatch.setattr(lb.settings, "compiler_url", "https://compilateur.example")
+    monkeypatch.setattr(lb.settings, "compiler_token", "jeton")
+    monkeypatch.setattr(fp.httpx, "post", lambda url, **kw: httpx.Response(502, text="<html>502</html>"))
+    admin.post("/latex/figures", {"source": src})
+    assert db.query(FigureRender).count() == 0  # panne passagère : rien n'est gardé, la demande suivante relance
+    again = admin.post("/latex/figures", {"source": src}).json()["figures"]
+    assert again[0]["status"] == "pending"

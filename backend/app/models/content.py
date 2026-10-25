@@ -121,6 +121,20 @@ class LatexBuild(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class FigureRender(Base):
+    """Figure TikZ compilée seule pour l'aperçu de l'éditeur, identifiée par l'empreinte de son code (et du préambule) :
+    une figure inchangée n'est jamais recompilée."""
+
+    __tablename__ = "figure_renders"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | ready | error
+    svg: Mapped[str | None] = mapped_column(Text, nullable=True, deferred=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Publication(Base):
     """Leçon publiée par un enseignant à une classe, dans une version précise."""
 

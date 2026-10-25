@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         145 tests (pytest)
+  tests/         148 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -138,7 +138,8 @@ séries 2nde A/C, 1ère et Terminale A1/A2/C/D.
 **Figures, courbes et tableaux.** La classe charge TikZ (figures géométriques, diagrammes), **PGFPlots** (courbes de
 fonctions : `\begin{axis}` dans un `tikzpicture`) et **tkz-tab** (tableaux de signes et de variations) : rien à ajouter
 au préambule, et des modèles sont proposés dans la barre d'insertion de l'éditeur. Ces figures sont compilées en images
-pour l'aperçu, la page de l'élève et le tuteur, qui reçoit aussi leur contenu lu dans le code (« courbe de y = x^2 - 1
+— dans l'aperçu de l'éditeur **quelques secondes après la frappe**, sans compiler le PDF (seules les figures
+nouvelles ou modifiées sont recompilées ; une figure fautive affiche son erreur) — pour l'aperçu, la page de l'élève et le tuteur, qui reçoit aussi leur contenu lu dans le code (« courbe de y = x^2 - 1
 sur [-2 ; 3] », « variations de f(x) : +∞ ↘ -1 ↗ +∞ ») pour pouvoir les expliquer. Packages préinstallés en plus :
 multicol, siunitx, booktabs, mathrsfs, cancel, tabularx, wrapfig, float, caption, subcaption, fancyhdr, lastpage,
 stmaryrd, esvect, mathtools, amsthm, multirow, colortbl, xlop (opérations posées), icomma, ulem. Un autre package reste
@@ -215,7 +216,7 @@ docker compose -f infra/docker-compose.yml up -d latex   # première fois : 10 �
 ```
 
 avec `COMPILER_URL` et `COMPILER_TOKEN` dans `backend/.env` (voir `.env.example`). Sans ce service, tout fonctionne
-sauf le bouton « Compiler le PDF ».
+sauf le bouton « Compiler le PDF » et les figures TikZ de l'aperçu.
 
 ### Images, figures et projets LaTeX
 

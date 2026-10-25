@@ -8,7 +8,7 @@ RUN apk add --no-cache tectonic mupdf-tools fontconfig ttf-dejavu python3 \
 RUN adduser -D -h /home/compiler compiler
 USER compiler
 WORKDIR /home/compiler/app
-COPY --chown=compiler educi.cls app.py warmup.tex ./
+COPY --chown=compiler educi.cls warmup.tex ./
 
 # Préchauffage : télécharge une fois les packages courants (et standalone pour les figures) dans le cache de l'image.
 RUN mkdir -p /tmp/warm && cp educi.cls warmup.tex /tmp/warm/ && cd /tmp/warm \
@@ -21,6 +21,9 @@ RUN mkdir -p /tmp/warm && cp educi.cls warmup.tex /tmp/warm/ && cd /tmp/warm \
       '\begin{tikzpicture}\tkzTabInit{$x$/1,$f(x)$/1}{$0$,$1$}\tkzTabLine{,+,}\end{tikzpicture}\end{document}' > fig.tex \
  && tectonic --untrusted fig.tex \
  && cd / && rm -rf /tmp/warm
+
+# Après le préchauffage : modifier le service ne retélécharge pas les packages LaTeX.
+COPY --chown=compiler app.py ./
 
 ENV PORT=8080
 EXPOSE 8080

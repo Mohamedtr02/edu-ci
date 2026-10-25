@@ -32,7 +32,11 @@ interface Props {
   interactive?: boolean;
   lessonId?: number;
   onLineClick?: (line: number) => void;
+  /** Éditeur : figures TikZ compilées seules pour l'aperçu (prioritaires sur celles de la compilation PDF). */
+  previewFigures?: PreviewFigure[];
 }
+
+export type PreviewFigure = { key: string | null; status: "pending" | "ready" | "error" | "disabled"; error: string | null };
 
 type Result = { is_correct: boolean; score: number; explanation: string; correct_index?: number; correct_indexes?: number[]; value?: string; unit?: string; accepted?: string[] };
 
@@ -125,7 +129,7 @@ function QuestionBlock({ b, interactive, lessonId }: { b: Question; interactive?
   );
 }
 
-export default function LessonBlocks({ blocks, macros = {}, build, interactive, lessonId, onLineClick }: Props) {
+export default function LessonBlocks({ blocks, macros = {}, build, interactive, lessonId, onLineClick, previewFigures }: Props) {
   const clickable = (line: number) => (onLineClick ? { onClick: () => onLineClick(line), style: { cursor: "pointer" }, title: `Ligne ${line} du source` } : {});
   return (
     <MacrosContext.Provider value={macros}>
@@ -151,6 +155,17 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
             case "courte":
               return <QuestionBlock key={n} b={b} interactive={interactive} lessonId={lessonId} />;
             case "tikz": {
+              const pf = previewFigures?.[b.figure];
+              if (pf && pf.status !== "disabled") {
+                return (
+                  <figure key={n} className="lx-figure" {...clickable(b.line)}>
+                    {pf.status === "ready" && pf.key ? <img src={`/api/v1/latex/figures/${pf.key}`} alt={b.caption || `Figure ${b.figure + 1}`} />
+                      : pf.status === "error" ? <div className="lx-placeholder lx-fig-error">Figure {b.figure + 1} : erreur LaTeX — {pf.error}</div>
+                      : <div className="lx-placeholder">Figure {b.figure + 1} en préparation…</div>}
+                    {b.caption && <figcaption><LatexText text={b.caption} /></figcaption>}
+                  </figure>
+                );
+              }
               const ready = build && build.figures[b.figure];
               return (
                 <figure key={n} className="lx-figure" {...clickable(b.line)}>

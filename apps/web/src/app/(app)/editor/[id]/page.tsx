@@ -1,9 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import LatexEditor, { type LatexEditorHandle } from "@/components/LatexEditor";
-import LessonBlocks, { type Block } from "@/components/LessonBlocks";
+import LessonBlocks, { type Block, type PreviewFigure } from "@/components/LessonBlocks";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -48,6 +48,11 @@ const SNIPPETS: [string, string][] = [
   ["Tableau de variations", "\\begin{center}\n\\begin{tikzpicture}\n\\tkzTabInit{$x$/1, $f'(x)$/1, $f(x)$/2}{$-\\infty$, $0$, $+\\infty$}\n\\tkzTabLine{, -, z, +, }\n\\tkzTabVar{+/ $+\\infty$, -/ $-1$, +/ $+\\infty$}\n\\end{tikzpicture}\n\\end{center}\n"],
 ];
 
+/** Codes des figures TikZ de l'aperçu (blocs illustrés compris), pour ne redemander les figures que s'ils changent. */
+function tikzSources(blocks: Block[]): string[] {
+  return blocks.flatMap((b) => (b.type === "tikz" ? [b.source] : b.type === "bloc" && b.items ? tikzSources(b.items) : []));
+}
+
 export default function EditorPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
@@ -64,6 +69,8 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
   const [source, setSource] = useState(initial.source);
   const [saved, setSaved] = useState<"ok" | "saving" | "dirty" | "error">("ok");
   const [preview, setPreview] = useState<{ meta: any; blocks: Block[]; warnings: Warn[] } | null>(null);
+  const [previewSource, setPreviewSource] = useState("");
+  const [figures, setFigures] = useState<PreviewFigure[] | null>(null);
   const [build, setBuild] = useState<Build | null>(initial.build);
   const [tab, setTab] = useState<Tab>("apercu");
   const [versions, setVersions] = useState<Version[]>(initial.versions);
@@ -95,10 +102,37 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
   // Aperçu instantané (lecture du LaTeX par le serveur, sans compilation).
   useEffect(() => {
     const t = setTimeout(() => {
-      api<{ meta: any; blocks: Block[]; warnings: Warn[] }>("/latex/preview", { body: { source, lesson_id: lessonId } }).then(setPreview).catch(() => {});
+      api<{ meta: any; blocks: Block[]; warnings: Warn[] }>("/latex/preview", { body: { source, lesson_id: lessonId } })
+        .then((p) => { setPreview(p); setPreviewSource(source); })
+        .catch(() => {});
     }, 500);
     return () => clearTimeout(t);
   }, [source, lessonId]);
+
+  // Figures TikZ de l'aperçu, compilées seules (seules les figures nouvelles ou modifiées partent au compilateur).
+  const figureSignature = useMemo(() => {
+    const sources = tikzSources(preview?.blocks ?? []);
+    return sources.length ? JSON.stringify([previewSource.split("\\begin{document}")[0], sources]) : "";
+  }, [preview, previewSource]);
+  useEffect(() => {
+    if (!figureSignature) { setFigures([]); return; }
+    let stopped = false;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      try {
+        const r = await api<{ figures: PreviewFigure[] }>("/latex/figures", { body: { source: previewSource, lesson_id: lessonId } });
+        if (stopped) return;
+        setFigures(r.figures);
+        if (r.figures.some((f) => f.status === "pending") && ++tries < 60) timer = setTimeout(ask, 2500);
+      } catch {
+        if (!stopped && ++tries < 60) timer = setTimeout(ask, 5000);
+      }
+    };
+    timer = setTimeout(ask, 1000);
+    return () => { stopped = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [figureSignature, lessonId]);
 
   // Suivi d'une compilation en cours.
   useEffect(() => {
@@ -198,9 +232,9 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
                 </div>
               )}
               {!preview ? <Loading label="Lecture du LaTeX…" /> : preview.blocks.length === 0 ? <Empty>Rien à afficher pour l&apos;instant.</Empty> : (
-                <LessonBlocks blocks={preview.blocks} macros={preview.meta?.macros} build={build?.status === "ready" ? build : null} onLineClick={(l) => editor.current?.gotoLine(l)} />
+                <LessonBlocks blocks={preview.blocks} macros={preview.meta?.macros} build={build?.status === "ready" ? build : null} previewFigures={figures ?? undefined} onLineClick={(l) => editor.current?.gotoLine(l)} />
               )}
-              <p className="small muted">Aperçu immédiat, tel que l&apos;élève le verra sur téléphone. La mise en page exacte et les figures TikZ sont dans le PDF.</p>
+              <p className="small muted">Aperçu immédiat, tel que l&apos;élève le verra sur téléphone. Les figures TikZ apparaissent quelques secondes après la frappe ; la mise en page exacte est dans le PDF.</p>
             </div>
           )}
           {tab === "pdf" && <PdfTab build={build} compiler={initial.compiler} onLine={(l) => editor.current?.gotoLine(l)} />}
