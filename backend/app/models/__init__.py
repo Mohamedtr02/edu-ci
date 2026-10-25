@@ -1,4 +1,4 @@
-from app.models.ai import AIConversation, AIMessage
+from app.models.ai import AIConversation, AIMessage, AIResponseCache, AIUsage
 from app.models.assignments import Assignment, AssignmentChange, AssignmentPreparation
 from app.models.documents import AppSetting, Document, DocumentChunk
 from app.models.content import (
@@ -20,7 +20,7 @@ from app.models.school import ClassMembership, ClassTeacher, SchoolClass
 from app.models.user import ParentStudentLink, User
 
 __all__ = [
-    "AIConversation", "AIMessage", "Assignment", "AssignmentChange", "AssignmentPreparation",
+    "AIConversation", "AIMessage", "AIResponseCache", "AIUsage", "Assignment", "AssignmentChange", "AssignmentPreparation",
     "Attempt", "Course", "Exercise", "HintUse", "LatexBuild", "Lesson", "LessonAsset", "LessonVersion", "Publication", "Subject", "MockExam", "MockExamAttempt",
     "MockExamQuestion", "OfficialExamDate", "Notification", "PlanningConstraint", "StudySession",
     "WeeklyGoal", "ClassMembership", "ClassTeacher", "SchoolClass", "AppSetting", "Document", "DocumentChunk", "ParentStudentLink", "User",

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import type { Source } from "@/lib/types";
@@ -9,21 +10,25 @@ interface Msg {
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
+  general?: boolean;
 }
 
-const KIND_SHORT: Record<string, string> = { cours: "cours", examen: "sujet", corrige: "corrigé", exercices: "exercices", autre: "document" };
+const ORIGIN: Record<string, string> = { enseignant: "cours de ton professeur", "edu-ci": "Edu-CI", document: "document" };
 
-function Sources({ sources }: { sources?: Source[] }) {
+function Sources({ sources, general }: { sources?: Source[]; general?: boolean }) {
+  if (general) return <div className="small" style={{ marginTop: 6 }}><span className="badge warn">Explication générale</span> <span className="muted">Pas tirée d&apos;un cours Edu-CI : vérifie avec ton professeur.</span></div>;
   if (!sources?.length) return null;
   return (
     <div className="small muted" style={{ marginTop: 6 }}>
-      Sources :{" "}
-      {sources.map((s, i) => (
-        <span key={i}>
-          [{i + 1}] {s.title}
-          {s.page ? `, p. ${s.page}` : ""} ({KIND_SHORT[s.kind] ?? s.kind}){i < sources.length - 1 ? " · " : ""}
-        </span>
-      ))}
+      Sources :
+      <ol style={{ margin: "2px 0 0", paddingLeft: "1.2rem" }}>
+        {sources.map((s, i) => (
+          <li key={i}>
+            {s.url ? <Link href={s.url}>{s.title}</Link> : s.title}
+            {s.section ? ` — ${s.section}` : ""} <span>({ORIGIN[s.origin] ?? s.origin}{s.teacher ? `, ${s.teacher}` : ""}{s.page ? `, p. ${s.page}` : ""})</span>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
@@ -32,7 +37,7 @@ export default function TutorChat({
   lessonId,
   exerciseId,
   subjectId,
-  mode = "aide",
+  mode = "exercice",
   conversationId,
   onConversation,
   placeholder = "Pose ta question…",
@@ -84,12 +89,12 @@ export default function TutorChat({
     setMessages((m) => [...m, { role: "user", content: message }]);
     setText("");
     try {
-      const res = await api<{ conversation_id: number; reply: string; remaining: number; sources: Source[] }>("/ai/chat", {
+      const res = await api<{ conversation_id: number; reply: string; remaining: number; sources: Source[]; general: boolean }>("/ai/chat", {
         body: { message, conversation_id: convId, lesson_id: lessonId, exercise_id: exerciseId, subject_id: subjectId, mode },
       });
       setConvId(res.conversation_id);
       setRemaining(res.remaining);
-      setMessages((m) => [...m, { role: "assistant", content: res.reply, sources: res.sources }]);
+      setMessages((m) => [...m, { role: "assistant", content: res.reply, sources: res.sources, general: res.general }]);
       onConversation?.(res.conversation_id);
     } catch (err) {
       setError(errorText(err));
@@ -101,11 +106,11 @@ export default function TutorChat({
   return (
     <div className="stack">
       <div className="chat" aria-live="polite">
-        {messages.length === 0 && <p className="muted small">Le tuteur s&apos;appuie sur les cours, sujets et corrigés de la bibliothèque. Il peut se tromper : vérifie avec ton cours et ton enseignant.</p>}
+        {messages.length === 0 && <p className="muted small">Le tuteur s&apos;appuie d&apos;abord sur les cours de ton professeur et de la bibliothèque Edu-CI, puis sur les sujets et corrigés. Il peut se tromper : vérifie avec ton cours et ton enseignant.</p>}
         {messages.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`}>
             {m.role === "assistant" ? <RichText text={m.content} /> : m.content}
-            {m.role === "assistant" && <Sources sources={m.sources} />}
+            {m.role === "assistant" && <Sources sources={m.sources} general={m.general} />}
           </div>
         ))}
         {busy && <div className="bubble assistant muted">Le tuteur réfléchit…</div>}

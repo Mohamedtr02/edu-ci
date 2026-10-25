@@ -95,6 +95,12 @@ def generate(db: Session, exercise: Exercise) -> list[dict]:
     text = chat(cfg, provider=cfg.chat_provider, model=cfg.chat_model, max_tokens=4000,
                 system=SYSTEM.format(level=LEVELS.get(course.level, course.level) if course else "collège/lycée"),
                 messages=[{"role": "user", "content": prompt}])
+    from app.services import ai_costs  # import local : évite une dépendance circulaire
+    from app.services.ai_tutor import usage_of
+
+    tokens_in, tokens_out = usage_of(text)
+    ai_costs.record(db, cfg, user_id=None, purpose="indices", provider=cfg.chat_provider, model=cfg.chat_model,
+                    input_tokens=tokens_in, output_tokens=tokens_out)
     hints = _parse(text)
     drafts = [{"text": h, "flag": f} for h, f in zip(hints, leak_flags(exercise, hints))]
     exercise.hint_drafts = drafts

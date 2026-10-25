@@ -76,7 +76,7 @@ backend/app/
                  ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         94 tests (pytest)
+  tests/         105 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -169,7 +169,24 @@ sauf le bouton « Compiler le PDF ».
 
 **Documents.** L'administrateur dépose des cours, des sujets d'examen et leurs corrigés (PDF contenant du texte, Word, TXT, Markdown ; 25 Mo max) dans *Administration → Documents pédagogiques*, avec matière, niveau, examen et année. Le texte est extrait, découpé en passages et indexé en tâche de fond. Les PDF scannés (images sans texte) sont refusés avec un message explicite : la reconnaissance de caractères n'est pas prise en charge. Les fichiers sont stockés dans `backend/storage/` (`STORAGE_DIR`), à sauvegarder avec la base.
 
-**Recherche.** À chaque question, le tuteur cherche les passages les plus proches dans les documents de la matière et du niveau de l'élève : par mots-clés (BM25, toujours actif, gratuit) et, si un modèle d'embeddings est configuré, par le sens. Ces passages sont transmis au modèle, qui cite ses sources ; l'élève voit les sources sous chaque réponse. La page des documents permet de tester ce que le tuteur retrouvera pour une question donnée.
+**Recherche en cascade (sans IA, du moins cher au plus cher)** — `backend/app/services/tutor_retrieval.py` :
+
+1. la leçon ouverte par l'élève (ou celle de l'exercice en cours) ;
+2. le **titre de leçon** : titre, titres alternatifs, mots-clés et chapitre, parmi les leçons auxquelles l'élève a accès,
+   dans sa matière, son niveau et sa série — d'abord le cours **publié par son professeur** (qui remplace alors
+   l'original de la bibliothèque, sans mélange), puis la bibliothèque Edu-CI ;
+3. dans la leçon trouvée, seulement les 2 ou 3 blocs utiles selon le mode (définition, méthode, exemple…) ;
+4. en dernier recours (et en complément pour une correction ou une préparation d'examen) : les documents déposés,
+   par mots-clés, puis par le sens (embeddings) **seulement** si les mots-clés ne suffisent pas.
+
+Le modèle ne reçoit que ces extraits, jamais un cours entier, avec un historique condensé (6 derniers messages). Chaque
+réponse affiche ses sources (leçon, section, lien, origine). Sans cours correspondant, la réponse est signalée
+« explication générale ». Modes : Comprendre, Réviser, Exercice, Correction, Préparer un examen.
+
+**Maîtrise des coûts** (*Administration → Intelligence artificielle*) : consommation par modèle et par usage (tuteur,
+indices, tests), coût estimé (prix des modèles Claude intégrés, autres prix à renseigner), cache des réponses pour une
+même première question dans le même contexte, quota par élève et quota global quotidien, au plus 4 appels simultanés,
+budget mensuel avec alerte à 80 % et passage automatique en mode local (gratuit) à 100 %.
 
 **Fournisseur d'IA, modifiable à tout moment.** Dans *Administration → Intelligence artificielle* : saisir les clés API (chiffrées en base avec une clé dérivée de `SECRET_KEY` — si elle change, il faut ressaisir les clés), choisir le fournisseur et le modèle (bouton « Charger » pour lister les modèles, « Tester » pour vérifier), le modèle d'embeddings et la limite de messages par élève et par jour. Le changement s'applique au message suivant. Fournisseurs : Anthropic (SDK officiel), OpenAI, Mistral, Gemini, DeepSeek, Groq, et « Autre » pour toute API compatible OpenAI (OpenRouter, Ollama en local…). Les variables `*_API_KEY` de `backend/.env` restent possibles comme valeurs initiales ; une clé saisie dans l'interface est prioritaire.
 

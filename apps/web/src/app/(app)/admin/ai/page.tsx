@@ -42,6 +42,7 @@ export default function AISettingsPage() {
     <>
       <PageHead title="Intelligence artificielle" subtitle="Change de fournisseur ou de modèle à tout moment : la modification s'applique dès le message suivant des élèves." />
       <ActiveSettings data={data} onSaved={setData} />
+      <UsagePanel model={data.chat_model} />
       <section className="card mt stack">
         <h2>Clés API des fournisseurs</h2>
         <p className="small muted">
@@ -193,5 +194,95 @@ function ProviderCard({ p, onSaved }: { p: Provider; onSaved: (o: Overview) => v
         )}
       </form>
     </article>
+  );
+}
+
+interface Usage {
+  by_model: { purpose: string; provider: string; model: string; calls: number; input_tokens: number; output_tokens: number; cost_usd: number | null; cached: number }[];
+  today_calls: number;
+  month_cost_usd: number;
+  monthly_budget_usd: number;
+  budget_exceeded: boolean;
+  global_daily_limit: number;
+  unknown_prices: string[];
+}
+const PURPOSE: Record<string, string> = { tuteur: "Tuteur", indices: "Indices", test: "Tests" };
+
+function UsagePanel({ model }: { model: string }) {
+  const usage = useApi<Usage>("/admin/ai/usage", { days: 30 });
+  const settings = useApi<{ global_daily_limit: number; monthly_budget_usd: number; prices: Record<string, number[]> }>("/admin/ai");
+  const [f, setF] = useState<{ global: string; budget: string; prices: string } | null>(null);
+  const { run, busy, error } = useAction();
+  const [saved, setSaved] = useState<string | null>(null);
+  const s = settings.data;
+  const form = f ?? (s ? {
+    global: String(s.global_daily_limit || ""),
+    budget: String(s.monthly_budget_usd || ""),
+    prices: Object.entries(s.prices).map(([m, p]) => `${m} = ${p[0]} / ${p[1]}`).join("\n"),
+  } : null);
+  const u = usage.data;
+  const total = u?.by_model.reduce((acc, r) => ({ calls: acc.calls + r.calls, tokens: acc.tokens + r.input_tokens + r.output_tokens }), { calls: 0, tokens: 0 });
+
+  return (
+    <section className="card mt stack">
+      <h2 style={{ margin: 0 }}>Consommation et budget (30 derniers jours)</h2>
+      <ErrorBox message={usage.error ?? error} />
+      {saved && <Notice kind="success">{saved}</Notice>}
+      {u && (
+        <>
+          <div className="grid cols-3">
+            <div className="card flat"><div className="muted small">Coût du mois</div><div className="stat">{u.month_cost_usd.toFixed(2)} $</div>{u.monthly_budget_usd > 0 && <span className="small muted">sur {u.monthly_budget_usd.toFixed(2)} $ de budget</span>}</div>
+            <div className="card flat"><div className="muted small">Appels aujourd&apos;hui</div><div className="stat">{u.today_calls}</div>{u.global_daily_limit > 0 && <span className="small muted">limite : {u.global_daily_limit} messages / jour</span>}</div>
+            <div className="card flat"><div className="muted small">Sur 30 jours</div><div className="stat">{total?.calls ?? 0}</div><span className="small muted">appels · {(total?.tokens ?? 0).toLocaleString("fr-FR")} jetons</span></div>
+          </div>
+          {u.budget_exceeded && <div className="alert">Budget du mois dépassé : le tuteur fonctionne en mode local (gratuit) jusqu&apos;au mois prochain ou jusqu&apos;à une hausse du budget.</div>}
+          {u.unknown_prices.length > 0 && <Notice>Prix inconnu pour : {u.unknown_prices.join(", ")}. Renseigne-le ci-dessous pour suivre le coût.</Notice>}
+          {u.by_model.length > 0 && (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Usage</th><th>Modèle</th><th>Appels</th><th>Dont cache</th><th>Jetons (entrée / sortie)</th><th>Coût</th></tr></thead>
+                <tbody>
+                  {u.by_model.map((r, i) => (
+                    <tr key={i}>
+                      <td>{PURPOSE[r.purpose] ?? r.purpose}</td><td>{r.provider} · {r.model}</td><td>{r.calls}</td><td>{r.cached}</td>
+                      <td>{r.input_tokens.toLocaleString("fr-FR")} / {r.output_tokens.toLocaleString("fr-FR")}</td>
+                      <td>{r.cost_usd === null ? "prix inconnu" : `${r.cost_usd.toFixed(4)} $`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {form && (
+        <form className="stack" onSubmit={(e) => {
+          e.preventDefault();
+          run(async () => {
+            const prices: Record<string, number[]> = {};
+            for (const line of form.prices.split("\n").map((l) => l.trim()).filter(Boolean)) {
+              const m = line.match(/^(.+?)\s*=\s*([\d.,]+)\s*\/\s*([\d.,]+)$/);
+              if (!m) throw new Error(`Ligne de prix invalide : « ${line} » (format : modèle = entrée / sortie)`);
+              prices[m[1]] = [Number(m[2].replace(",", ".")), Number(m[3].replace(",", "."))];
+            }
+            await api("/admin/ai/limits", { method: "PUT", body: { global_daily_limit: Number(form.global || 0), monthly_budget_usd: Number((form.budget || "0").replace(",", ".")), prices } });
+            setSaved("Limites enregistrées.");
+            await usage.reload();
+          });
+        }}>
+          <div className="form-grid">
+            <Field label="Messages du tuteur par jour, tous élèves (vide = illimité)">{(id) => <input id={id} type="number" min={0} value={form.global} onChange={(e) => setF({ ...form, global: e.target.value })} />}</Field>
+            <Field label="Budget mensuel en dollars (vide = aucun)" hint="Alerte à 80 %, passage automatique en mode local à 100 %.">{(id) => <input id={id} inputMode="decimal" value={form.budget} onChange={(e) => setF({ ...form, budget: e.target.value })} />}</Field>
+          </div>
+          <Field label="Prix des modèles (dollars par million de jetons)" hint={`Une ligne par modèle : « ${model || "nom-du-modele"} = entrée / sortie ». Les prix des modèles Claude sont déjà connus.`}>
+            {(id) => <textarea id={id} value={form.prices} onChange={(e) => setF({ ...form, prices: e.target.value })} placeholder={`${model || "gemini-3-flash-preview"} = 0.5 / 3`} style={{ minHeight: 70 }} />}
+          </Field>
+          <div className="row">
+            <button className="btn primary" disabled={busy}>Enregistrer les limites</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => run(async () => { const r = await api<{ deleted: number }>("/admin/ai/cache/clear", { method: "POST" }); setSaved(`${r.deleted} réponse(s) retirée(s) du cache.`); })}>Vider le cache des réponses</button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

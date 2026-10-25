@@ -1,4 +1,5 @@
 """Réglages de l'IA par l'administrateur : fournisseur et modèle modifiables à tout moment, clés API chiffrées."""
+import json
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import require_roles
 from app.db.session import get_db
-from app.models import Document, DocumentChunk, User
+from app.models import AIResponseCache, Document, DocumentChunk, User
+from app.services import ai_costs
 from app.services.ai_config import KEY_PREFIX, PROVIDERS, encrypt, get_ai_config, key_hint, set_value
 from app.services.ai_providers import ProviderError, chat, embed, list_models
 
@@ -31,6 +33,10 @@ def _overview(db: Session) -> dict:
         "embedding_provider": cfg.embedding_provider,
         "embedding_model": cfg.embedding_model,
         "daily_limit": cfg.daily_limit,
+        "global_daily_limit": cfg.global_daily_limit,
+        "monthly_budget_usd": cfg.monthly_budget_usd,
+        "prices": cfg.prices or {},
+        "builtin_prices": {m: list(p) for m, p in ai_costs.BUILTIN_PRICES.items()},
         "custom_base_url": cfg.custom_base_url,
         "active": cfg.usable(cfg.chat_provider) and (cfg.chat_provider == "local" or bool(cfg.chat_model)),
         "providers": [
@@ -160,12 +166,55 @@ def test_provider(data: TestIn, _: User = Depends(admin_only), db: Session = Dep
             vec = embed(cfg, ["Théorème de Thalès"], provider=data.provider, model=data.model)[0]
             sample = f"vecteur de dimension {len(vec)}"
         else:
-            sample = chat(
+            full = chat(
                 cfg, provider=data.provider, model=data.model, max_tokens=2000,
                 system="Tu réponds en français, en une phrase.", messages=[{"role": "user", "content": "Dis bonjour à un élève de 3ème."}],
-            )[:300]
+            )
+            sample = full[:300]
+        if data.kind == "chat":
+            from app.services.ai_tutor import usage_of
+
+            tokens_in, tokens_out = usage_of(full)
+            ai_costs.record(db, cfg, user_id=None, purpose="test", provider=data.provider, model=data.model, input_tokens=tokens_in, output_tokens=tokens_out)
+            db.commit()
     except ProviderError as e:
         return {"ok": False, "error": str(e)}
     except Exception as e:  # réponse inattendue du fournisseur : on l'affiche au lieu d'une erreur 500
         return {"ok": False, "error": f"Réponse inattendue du fournisseur ({type(e).__name__})."}
     return {"ok": True, "sample": sample, "seconds": round(time.monotonic() - started, 1)}
+
+
+# --- Consommation, quotas et budget -------------------------------------------------------------------
+
+
+@router.get("/usage")
+def usage(days: int = 30, _: User = Depends(admin_only), db: Session = Depends(get_db)):
+    return ai_costs.summary(db, get_ai_config(db), max(1, min(days, 365)))
+
+
+class LimitsIn(BaseModel):
+    global_daily_limit: int = Field(default=0, ge=0, le=1_000_000)  # 0 = illimité
+    monthly_budget_usd: float = Field(default=0, ge=0, le=100_000)  # 0 = pas de budget
+    # modèle -> [prix entrée, prix sortie] en dollars par million de jetons (pour les fournisseurs sans prix intégré)
+    prices: dict[str, list[float]] = Field(default_factory=dict)
+
+
+@router.put("/limits")
+def save_limits(data: LimitsIn, admin: User = Depends(admin_only), db: Session = Depends(get_db)):
+    prices = {}
+    for model, pair in data.prices.items():
+        if len(pair) != 2 or any(p < 0 for p in pair) or not model.strip():
+            raise HTTPException(status_code=422, detail=f"Prix invalide pour « {model} » : deux nombres positifs (entrée, sortie).")
+        prices[model.strip()] = [float(pair[0]), float(pair[1])]
+    set_value(db, "ai.global_daily_limit", str(data.global_daily_limit), admin.id)
+    set_value(db, "ai.monthly_budget_usd", str(data.monthly_budget_usd), admin.id)
+    set_value(db, "ai.prices", json.dumps(prices), admin.id)
+    db.commit()
+    return ai_costs.summary(db, get_ai_config(db))
+
+
+@router.post("/cache/clear")
+def clear_cache(_: User = Depends(admin_only), db: Session = Depends(get_db)):
+    n = db.query(AIResponseCache).delete()
+    db.commit()
+    return {"deleted": n}

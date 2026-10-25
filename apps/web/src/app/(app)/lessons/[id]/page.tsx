@@ -66,7 +66,7 @@ export default function LessonPage() {
             <h2>Demander de l&apos;aide</h2>
             <button className="btn sm" onClick={() => setHelp(help === "lesson" ? null : "lesson")}>{help === "lesson" ? "Fermer" : "Ouvrir le tuteur"}</button>
           </div>
-          {help === "lesson" && <TutorChat lessonId={data.id} placeholder="Je ne comprends pas…" />}
+          {help === "lesson" && <TutorChat lessonId={data.id} mode="comprendre" placeholder="Je ne comprends pas…" />}
         </section>
       )}
 

@@ -6,13 +6,14 @@ import { fmtDateTime } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import type { Subject } from "@/lib/types";
 
-type Mode = "aide" | "cours" | "exercices" | "correction";
+type Mode = "comprendre" | "reviser" | "exercice" | "correction" | "examen";
 
 const MODES: { id: Mode; label: string; placeholder: string }[] = [
-  { id: "aide", label: "M'aider", placeholder: "Je ne comprends pas…" },
-  { id: "cours", label: "Expliquer un cours", placeholder: "Explique-moi le théorème de Thalès" },
-  { id: "exercices", label: "M'entraîner", placeholder: "Donne-moi des exercices sur les équations" },
-  { id: "correction", label: "Corriger un sujet", placeholder: "Corrige l'exercice 2 du BEPC 2023 de maths" },
+  { id: "comprendre", label: "Comprendre", placeholder: "Explique-moi le théorème de Thalès" },
+  { id: "reviser", label: "Réviser", placeholder: "Interroge-moi sur les équations du premier degré" },
+  { id: "exercice", label: "Exercice", placeholder: "Je bloque sur cet exercice…" },
+  { id: "correction", label: "Correction", placeholder: "Corrige l'exercice 2 du BEPC 2023 de maths" },
+  { id: "examen", label: "Préparer un examen", placeholder: "Aide-moi à réviser le BEPC de maths" },
 ];
 
 export default function TutorPage() {
@@ -20,7 +21,7 @@ export default function TutorPage() {
   const subjects = useApi<Subject[]>("/subjects");
   const convs = useApi<{ id: number; title: string; created_at: string }[]>("/ai/conversations");
   const [active, setActive] = useState<number | null>(null);
-  const [mode, setMode] = useState<Mode>("aide");
+  const [mode, setMode] = useState<Mode>("comprendre");
   const [subject, setSubject] = useState("");
 
   if (status.loading) return <Loading />;

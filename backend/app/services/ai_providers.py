@@ -17,6 +17,19 @@ TIMEOUT = 120.0
 ANTHROPIC_FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
 
 
+class ChatText(str):
+    """Texte de la réponse, avec la consommation de l'appel (jetons d'entrée et de sortie)."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    @classmethod
+    def of(cls, text: str, input_tokens: int | None, output_tokens: int | None) -> "ChatText":
+        out = cls(text)
+        out.input_tokens, out.output_tokens = int(input_tokens or 0), int(output_tokens or 0)
+        return out
+
+
 class ProviderError(Exception):
     """Erreur présentable à l'administrateur (jamais la clé API)."""
 
@@ -99,9 +112,11 @@ def chat(cfg: AIConfig, *, provider: str, model: str, system: str, messages: lis
                 response = client.messages.create(**params)
         except Exception as e:
             raise _anthropic_errors(anthropic, e) from e
+        usage = getattr(response, "usage", None)
+        tokens = (getattr(usage, "input_tokens", 0), getattr(usage, "output_tokens", 0))
         if response.stop_reason == "refusal":
-            return "Je ne peux pas répondre à cette demande. Reformule ta question en restant sur le travail scolaire."
-        return "".join(b.text for b in response.content if b.type == "text").strip()
+            return ChatText.of("Je ne peux pas répondre à cette demande. Reformule ta question en restant sur le travail scolaire.", *tokens)
+        return ChatText.of("".join(b.text for b in response.content if b.type == "text").strip(), *tokens)
 
     payload = {"model": model, "messages": [{"role": "system", "content": system}, *messages]}
     try:
@@ -111,9 +126,12 @@ def chat(cfg: AIConfig, *, provider: str, model: str, system: str, messages: lis
     if r.status_code >= 400:
         raise _openai_error(provider, r)
     try:
-        return (r.json()["choices"][0]["message"]["content"] or "").strip()
+        body = r.json()
+        text = (body["choices"][0]["message"]["content"] or "").strip()
     except (KeyError, IndexError, ValueError) as e:
         raise ProviderError("Réponse du fournisseur illisible.") from e
+    usage = body.get("usage") or {}
+    return ChatText.of(text, usage.get("prompt_tokens"), usage.get("completion_tokens"))
 
 
 def embed(cfg: AIConfig, texts: list[str], *, provider: str | None = None, model: str | None = None) -> list[list[float]]:

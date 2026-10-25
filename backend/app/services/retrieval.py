@@ -75,7 +75,9 @@ def search(
     level: str | None = None,
     kinds: list[str] | None = None,
     k: int = 6,
+    semantic: str = "auto",
 ) -> list[Passage]:
+    """semantic : « auto » = embeddings (payants) seulement si les mots-clés ne suffisent pas ; « always » ; « never »."""
     terms = normalize(query)
     q = (
         select(DocumentChunk.id, DocumentChunk.document_id, DocumentChunk.page, DocumentChunk.content, Document.title, Document.kind, Document.embedding_model)
@@ -112,10 +114,16 @@ def search(
     for rank, cid in enumerate(sorted(bm25, key=bm25.get, reverse=True)):
         ranks[cid] = 1 / (60 + rank)
 
-    # --- Embeddings (facultatif) ---
+    # --- Embeddings (facultatif, et seulement si utile) ---
+    # Un appel d'embedding par question coûte : on s'en passe quand le meilleur passage trouvé par mots-clés
+    # contient déjà l'essentiel des mots de la question.
+    distinct = set(terms)
+    best = max(bm25, key=bm25.get) if bm25 else None
+    coverage = len(distinct & set(docs[best])) / len(distinct) if best and distinct else 0.0
+    want_semantic = semantic == "always" or (semantic == "auto" and coverage < 0.6)
     cfg = get_ai_config(db)
     model_id = cfg.embedding_id
-    if cfg.embeddings_active and any(r.embedding_model == model_id for r in rows):
+    if want_semantic and cfg.embeddings_active and any(r.embedding_model == model_id for r in rows):
         try:
             qv = embed(cfg, [query])[0]
         except ProviderError:

@@ -6,6 +6,7 @@ clés chiffrées avec une clé dérivée de SECRET_KEY. Une valeur en base est p
 """
 import base64
 import hashlib
+import json
 from dataclasses import dataclass
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -89,6 +90,9 @@ class AIConfig:
     custom_base_url: str
     keys: dict[str, str]
     key_sources: dict[str, str]  # provider -> "interface" | ".env"
+    global_daily_limit: int = 0  # messages du tuteur par jour, tous élèves confondus (0 = illimité)
+    monthly_budget_usd: float = 0.0  # 0 = pas de budget
+    prices: dict | None = None  # modèle -> [prix entrée, prix sortie] en dollars par million de jetons
 
     def key(self, provider: str) -> str | None:
         return self.keys.get(provider)
@@ -145,7 +149,20 @@ def get_ai_config(db: Session) -> AIConfig:
         limit = int(rows["ai.daily_limit"]) if "ai.daily_limit" in rows else settings.ai_daily_limit
     except ValueError:
         limit = settings.ai_daily_limit
+    def _num(key: str, cast, default):
+        try:
+            return cast(rows[key]) if key in rows else default
+        except ValueError:
+            return default
+
+    try:
+        prices = json.loads(rows.get("ai.prices", "{}"))
+    except ValueError:
+        prices = {}
     return AIConfig(
+        global_daily_limit=_num("ai.global_daily_limit", int, 0),
+        monthly_budget_usd=_num("ai.monthly_budget_usd", float, 0.0),
+        prices=prices if isinstance(prices, dict) else {},
         chat_provider=provider,
         chat_model=model,
         embedding_provider=emb_provider,

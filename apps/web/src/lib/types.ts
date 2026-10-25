@@ -132,11 +132,20 @@ export interface SchoolClass {
   my_subject_id?: number | null;
 }
 
+/** Source citée par le tuteur : leçon (avec lien) ou document déposé. */
 export interface Source {
-  document_id: number;
+  type: "lecon" | "document";
   title: string;
-  kind: string;
+  section: string;
+  origin: "enseignant" | "edu-ci" | "document";
+  subject: string;
+  level: string;
+  teacher: string | null;
   page: number | null;
+  kind: string;
+  lesson_id: number | null;
+  url: string | null;
+  document_id: number | null;
 }
 
 export interface LibraryDocument {

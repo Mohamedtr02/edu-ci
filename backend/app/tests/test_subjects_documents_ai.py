@@ -279,8 +279,10 @@ def test_local_tutor_answers_from_documents_with_sources(seeded, make_admin, mak
     upload(make_admin(), CORRIGE.encode())
     student = make_user("student")
     r = student.post("/ai/chat", {"message": "Comment résoudre l'équation 3x + 5 = 20 du BEPC 2023 ?", "mode": "correction"}).json()
-    assert r["provider"] == "local" and r["sources"] and r["sources"][0]["title"] == "BEPC 2023 Maths — corrigé"
-    assert "3x" in r["reply"]
+    # Cascade : la leçon de la bibliothèque d'abord, le corrigé déposé en complément (mode « correction »).
+    titles = [s["title"] for s in r["sources"]]
+    assert r["provider"] == "local" and r["sources"][0]["type"] == "lecon" and r["sources"][0]["url"]
+    assert "BEPC 2023 Maths — corrigé" in titles
     conv = student.get(f"/ai/conversations/{r['conversation_id']}").json()
     assert conv["messages"][1]["sources"]
     other_level = make_user("student", level="Tle")  # un document de 3e n'est pas servi en Terminale
@@ -317,7 +319,7 @@ def test_admin_switches_ai_provider_at_any_time(seeded, make_admin, make_user, s
     monkeypatch.setattr(tutor_module, "chat", fake_chat)
     assert admin.put("/admin/ai", body).status_code == 200
     assert student.get("/ai/status").json()["provider"] == "openai"
-    r = student.post("/ai/chat", {"message": "Explique la correction de l'exercice sur Thalès"}).json()
+    r = student.post("/ai/chat", {"message": "Explique la correction de l'exercice sur Thalès", "mode": "correction"}).json()
     assert r["reply"] == "Réponse générée" and r["provider"] == "openai"
     provider, model, system = calls[-1]
     assert (provider, model) == ("openai", "un-modele") and "AC = 2 × AN" in system  # le passage retrouvé est fourni au modèle
