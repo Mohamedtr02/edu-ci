@@ -131,7 +131,7 @@ def test_figures_inside_blocks_are_figures():
     assert figure_summary(second["items"][1]["source"]) == "courbe de y = sqrt(x+1) sur [0 ; 8]"
     # une question dans un bloc illustré est signalée et ne décale pas les numéros des autres questions
     assert [q["key"] for q in parsed.questions] == ["q1", "q2"]
-    assert any("Question placée dans un bloc illustré" in w["message"] for w in parsed.warnings)
+    assert any("Question placée dans un bloc" in w["message"] for w in parsed.warnings)
     assert [b["type"] for _, b in iter_blocks(parsed.blocks)].count("tikz") == 2
     # sans figure, un bloc reste tel quel (pas d'éléments)
     plain = parse_lesson("\\documentclass{educi}\n\\lecon{x}\n\\begin{document}\n\\begin{definition}\nTexte $x$.\n\\end{definition}\n\\end{document}\n")

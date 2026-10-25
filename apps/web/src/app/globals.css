@@ -233,6 +233,10 @@ th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-s
 .lx-par > .lx-p:last-child { margin-bottom: 0; }
 .lx-bloc { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 0.7rem 0.9rem; background: var(--surface); }
 .lx-bloc-items { display: flex; flex-direction: column; gap: 0.6rem; }
+.lx-correction { border: 1px solid var(--primary); border-left: 4px solid var(--primary); border-radius: 10px; padding: 0.7rem 0.9rem; background: var(--primary-soft); }
+.lx-correction.locked { border-style: dashed; background: transparent; color: var(--muted); }
+.lx-correction > summary { cursor: pointer; font-weight: 700; color: var(--primary); }
+.lx-correction[open] > summary { margin-bottom: 0.5rem; }
 .lx-bloc-items .lx-figure { margin: 0.3rem auto; }
 .lx-bloc-title { font-weight: 800; margin-bottom: 0.3rem; }
 .lx-definition { border-left-color: #0b6b3a; background: color-mix(in srgb, #0b6b3a 6%, var(--surface)); }

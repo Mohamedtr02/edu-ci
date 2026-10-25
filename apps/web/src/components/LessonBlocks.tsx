@@ -14,9 +14,11 @@ export type Block =
   | Question
   | { type: "tikz"; figure: number; source: string; caption: string | null; line: number }
   | { type: "image"; path: string; width: string | null; caption: string | null; asset_id?: number | null; alt?: string; line: number }
-  | { type: "raw"; env: string; content: string; line: number };
+  | { type: "raw"; env: string; content: string; line: number }
+  /** Correction détaillée d'un exercice : contenu absent (locked) tant que l'élève n'a pas répondu aux questions liées. */
+  | { type: "correction"; index: number; questions: string[]; locked?: boolean; items?: Block[]; content?: string; line: number };
 
-type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; exercise_id?: number | null; line: number };
+type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; shared_correction?: number; exercise_id?: number | null; line: number };
 export type Question =
   | (QuestionBase & { type: "qcm"; choices: { text: string; correct?: boolean }[]; multi?: boolean; scoring?: string })
   | (QuestionBase & { type: "vraifaux"; answer?: string })
@@ -34,11 +36,13 @@ interface Props {
   onLineClick?: (line: number) => void;
   /** Éditeur : figures TikZ compilées seules pour l'aperçu (prioritaires sur celles de la compilation PDF). */
   previewFigures?: PreviewFigure[];
+  /** Élève : appelé quand une réponse débloque une correction détaillée (la page recharge la leçon). */
+  onCorrectionUnlocked?: () => void;
 }
 
 export type PreviewFigure = { key: string | null; status: "pending" | "ready" | "error" | "disabled"; error: string | null };
 
-type Result = { is_correct: boolean; score: number; explanation: string; correct_index?: number; correct_indexes?: number[]; value?: string; unit?: string; accepted?: string[] };
+type Result = { is_correct: boolean; score: number; explanation: string; correction_unlocked?: number | null; correct_index?: number; correct_indexes?: number[]; value?: string; unit?: string; accepted?: string[] };
 
 /** Ce que l'enseignant voit (réponse attendue) ; l'élève ne reçoit jamais ces champs avant sa tentative. */
 function staffAnswer(b: Question): string | null {
@@ -48,7 +52,7 @@ function staffAnswer(b: Question): string | null {
   return b.accepted ? `Réponses acceptées : ${b.accepted.join(" ; ")}` : null;
 }
 
-function QuestionBlock({ b, interactive, lessonId }: { b: Question; interactive?: boolean; lessonId?: number }) {
+function QuestionBlock({ b, interactive, lessonId, onCorrectionUnlocked }: { b: Question; interactive?: boolean; lessonId?: number; onCorrectionUnlocked?: () => void }) {
   const kind = blockKind(b);
   const [value, setValue] = useState<Answer | undefined>(undefined);
   const [result, setResult] = useState<Result | null>(null);
@@ -63,6 +67,7 @@ function QuestionBlock({ b, interactive, lessonId }: { b: Question; interactive?
     run(async () => {
       const r = await api<Result>(`/exercises/${b.exercise_id}/attempt`, { body: { response: v } });
       setResult(r);
+      if (r.correction_unlocked) onCorrectionUnlocked?.(); // la correction détaillée de l'exercice est maintenant envoyée
     });
   const nextHint = () =>
     run(async () => {
@@ -102,6 +107,7 @@ function QuestionBlock({ b, interactive, lessonId }: { b: Question; interactive?
           {!result.is_correct && result.value !== undefined && <>Réponse attendue : {result.value}{result.unit ? ` ${result.unit}` : ""}. </>}
           {!result.is_correct && result.accepted && <>Réponse attendue : {result.accepted[0]}. </>}
           {result.explanation && <LatexText text={result.explanation} />}
+          {b.shared_correction && (result.correction_unlocked ? " La correction détaillée est sous l'exercice." : " La correction détaillée s'affichera sous l'exercice quand tu auras répondu à toutes ses questions.")}
         </div>
       )}
       {staff && (
@@ -129,7 +135,7 @@ function QuestionBlock({ b, interactive, lessonId }: { b: Question; interactive?
   );
 }
 
-export default function LessonBlocks({ blocks, macros = {}, build, interactive, lessonId, onLineClick, previewFigures }: Props) {
+export default function LessonBlocks({ blocks, macros = {}, build, interactive, lessonId, onLineClick, previewFigures, onCorrectionUnlocked }: Props) {
   const clickable = (line: number) => (onLineClick ? { onClick: () => onLineClick(line), style: { cursor: "pointer" }, title: `Ligne ${line} du source` } : {});
   return (
     <MacrosContext.Provider value={macros}>
@@ -153,7 +159,30 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
             case "vraifaux":
             case "numerique":
             case "courte":
-              return <QuestionBlock key={n} b={b} interactive={interactive} lessonId={lessonId} />;
+              return <QuestionBlock key={n} b={b} interactive={interactive} lessonId={lessonId} onCorrectionUnlocked={onCorrectionUnlocked} />;
+            case "correction": {
+              const count = b.questions.length;
+              if (b.locked)
+                return (
+                  <div key={n} className="lx-correction locked small" {...clickable(b.line)}>
+                    🔒 Correction détaillée : réponds d&apos;abord {count > 1 ? `aux ${count} questions` : "à la question"} de l&apos;exercice.
+                  </div>
+                );
+              const body = <div className="lx-bloc-items">{(b.items ?? []).map(render)}</div>;
+              if (b.locked === false)  // élève : correction débloquée, à ouvrir quand il le souhaite
+                return (
+                  <details key={n} className="lx-correction">
+                    <summary>Voir la correction détaillée</summary>
+                    {body}
+                  </details>
+                );
+              return (  // équipe pédagogique (éditeur, page de la leçon)
+                <section key={n} className="lx-correction" {...clickable(b.line)}>
+                  <div className="lx-bloc-title">Correction détaillée <span className="small muted">— visible par l&apos;élève {count ? `après ses réponses aux questions ${b.questions.map((k) => k.slice(1)).join(", ")}` : "à la demande (aucune question liée)"}</span></div>
+                  {body}
+                </section>
+              );
+            }
             case "tikz": {
               const pf = previewFigures?.[b.figure];
               if (pf && pf.status !== "disabled") {

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import LEVELS
 from app.models import (
+    Attempt,
     ClassMembership,
     Course,
     Exercise,
@@ -23,7 +24,7 @@ from app.models import (
     User,
 )
 from app.services.access import teacher_class_ids
-from app.services.latex_lesson import legacy_to_latex, parse_lesson, search_text, source_hash, template
+from app.services.latex_lesson import iter_blocks, legacy_to_latex, parse_lesson, search_text, source_hash, template
 
 
 def is_library(lesson: Lesson) -> bool:
@@ -188,6 +189,47 @@ def exercise_ids_by_key(db: Session, lesson_id: int) -> dict[str, int]:
     return dict(db.execute(
         select(Exercise.latex_key, Exercise.id).where(Exercise.lesson_id == lesson_id, Exercise.latex_key.is_not(None), Exercise.archived.is_(False))
     ).all())
+
+
+def unlocked_corrections(db: Session, student_id: int, lesson_id: int, blocks: list) -> set[int]:
+    """Corrections détaillées que l'élève peut lire : il a répondu (juste ou non) à toutes les questions liées.
+    Une correction sans question liée est consultable à la demande."""
+    ids = exercise_ids_by_key(db, lesson_id)
+    attempted = set(db.scalars(select(Attempt.exercise_id).where(Attempt.student_id == student_id, Attempt.exercise_id.in_(list(ids.values()) or [0]))))
+    out = set()
+    for _, b in iter_blocks(blocks, include_corrections=True):
+        if b["type"] != "correction":
+            continue
+        needed = [ids[k] for k in b["questions"] if k in ids]
+        if not b["questions"] or (needed and all(e in attempted for e in needed)):
+            out.add(b["index"])
+    return out
+
+
+def shared_correction(db: Session, exercise: Exercise) -> int | None:
+    """Numéro de la correction détaillée (hors question) qui corrige cet exercice, ou None."""
+    lesson = db.get(Lesson, exercise.lesson_id)
+    if lesson is None or not lesson.current_version_id or not exercise.latex_key:
+        return None
+    version = db.get(LessonVersion, lesson.current_version_id)
+    for b in version.blocks:
+        if b.get("key") == exercise.latex_key:
+            return b.get("shared_correction")
+    return None
+
+
+def reveal_corrections(blocks: list, full: list, unlocked: set[int]) -> list:
+    """Remplace, dans les blocs envoyés à l'élève, les corrections débloquées par leur contenu complet."""
+    by_index = {b["index"]: b for _, b in iter_blocks(full, include_corrections=True) if b["type"] == "correction"}
+    out = []
+    for b in blocks:
+        if b["type"] == "correction" and b["index"] in unlocked and b["index"] in by_index:
+            out.append({**by_index[b["index"]], "locked": False})
+        elif b.get("items"):
+            out.append({**b, "items": reveal_corrections(b["items"], full, unlocked)})
+        else:
+            out.append(b)
+    return out
 
 
 def student_class_ids(db: Session, student_id: int) -> list[int]:

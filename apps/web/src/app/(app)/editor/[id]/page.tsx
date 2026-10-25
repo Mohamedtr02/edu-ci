@@ -50,7 +50,7 @@ const SNIPPETS: [string, string][] = [
 
 /** Codes des figures TikZ de l'aperçu (blocs illustrés compris), pour ne redemander les figures que s'ils changent. */
 function tikzSources(blocks: Block[]): string[] {
-  return blocks.flatMap((b) => (b.type === "tikz" ? [b.source] : b.type === "bloc" && b.items ? tikzSources(b.items) : []));
+  return blocks.flatMap((b) => (b.type === "tikz" ? [b.source] : (b.type === "bloc" || b.type === "correction") && b.items ? tikzSources(b.items) : []));
 }
 
 export default function EditorPage() {

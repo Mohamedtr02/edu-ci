@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         148 tests (pytest)
+  tests/         156 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -147,6 +147,12 @@ possible, mais l'aperçu prévient qu'il sera téléchargé pendant la compilati
 gratuit).
 
 ### Questions corrigées automatiquement et indices
+
+**Corrections détaillées.** Une `\correction{…}` peut se placer dans la question, ou **après** les questions d'un
+exercice : elle corrige alors toutes les questions écrites depuis le dernier titre (`\subsection`…). Elle reste sur
+le serveur : l'élève voit un cadenas, et ne la reçoit (texte et figures) qu'après avoir répondu à toutes ces
+questions. Une correction sans question avant elle est consultable à la demande. Les indices restent proposés avant
+la réponse ; le tuteur ne lit jamais une correction avant la tentative.
 
 Cinq types de questions, corrigés par le serveur de façon déterministe (sans IA, voir `backend/app/services/grading.py`) :
 

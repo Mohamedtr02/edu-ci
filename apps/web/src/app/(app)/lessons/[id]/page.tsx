@@ -59,7 +59,7 @@ export default function LessonPage() {
       />
       {data.format === "latex" ? (
         <article className="card">
-          <LessonBlocks blocks={data.blocks} macros={data.meta?.macros} build={data.build?.status === "ready" ? data.build : null} interactive={student} lessonId={data.id} />
+          <LessonBlocks blocks={data.blocks} macros={data.meta?.macros} build={data.build?.status === "ready" ? data.build : null} interactive={student} lessonId={data.id} onCorrectionUnlocked={reload} />
         </article>
       ) : (
         <article className="card lesson">

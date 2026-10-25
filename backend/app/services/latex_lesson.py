@@ -50,7 +50,8 @@ PRELOADED_PACKAGES = CLASS_PACKAGES | {
     "fancyhdr", "lastpage", "stmaryrd", "esvect", "mathtools", "amsthm", "multirow", "colortbl", "xlop", "icomma", "ulem",
     "inputenc", "fontenc",  # noyau LaTeX
 }
-FIGURE_IN_BLOC_RE = re.compile(r"\\begin\s*\{tikzpicture\}|\\includegraphics")
+# Figures, ou correction détaillée (qui ne doit pas rester dans le texte du bloc envoyé à l'élève).
+FIGURE_IN_BLOC_RE = re.compile(r"\\begin\s*\{tikzpicture\}|\\includegraphics|\\correction\b")
 
 
 def _bloc_text(b: dict) -> str:
@@ -64,12 +65,25 @@ def _bloc_text(b: dict) -> str:
     return ""
 
 
-def iter_blocks(blocks: list, top: int | None = None):
-    """(indice du bloc de premier niveau, bloc) pour tous les blocs, y compris ceux placés dans un bloc illustré."""
+def iter_blocks(blocks: list, top: int | None = None, *, include_corrections: bool = False):
+    """(indice du bloc de premier niveau, bloc) pour tous les blocs, y compris ceux placés dans un bloc illustré.
+    Le contenu des corrections n'est parcouru que sur demande (il ne doit pas fuiter vers les élèves ou le tuteur)."""
     for j, b in enumerate(blocks):
         index = j if top is None else top
         yield index, b
-        yield from iter_blocks(b.get("items") or [], index)
+        if b["type"] != "correction" or include_corrections:
+            yield from iter_blocks(b.get("items") or [], index, include_corrections=include_corrections)
+
+
+def correction_figures(blocks: list) -> dict[int, int]:
+    """Figure TikZ -> numéro de la correction qui la contient (figures à ne pas servir avant la tentative)."""
+    out = {}
+    for _, b in iter_blocks(blocks, include_corrections=True):
+        if b["type"] == "correction":
+            for _, item in iter_blocks(b.get("items") or [], include_corrections=True):
+                if item["type"] == "tikz":
+                    out.setdefault(item["figure"], b["index"])
+    return out
 
 
 USEPACKAGE_RE = re.compile(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
@@ -226,6 +240,11 @@ class _Parser:
         self.result = Parsed(meta={}, blocks=[])
         self.result.includes = sorted(used)
         self.q_index = 0
+        # Questions écrites depuis le dernier titre ou la dernière correction : une \correction{…} placée
+        # après elles (hors de leur environnement) les corrige toutes.
+        self.pending_questions: list[str] = []
+        self.questions_by_key: dict[str, dict] = {}
+        self.correction_index = 0
         for line, name in missing:
             self.result.warnings.append({"line": line, "message": f"Fichier inclus introuvable : « {name} ». Ajoute-le dans les fichiers de la leçon.", "level": "error"})
 
@@ -335,6 +354,7 @@ class _Parser:
                     flush(c)
                     level = {"section": 1, "subsection": 2, "subsubsection": 3}[m_sec.group(1)]
                     blocks.append({"type": "heading", "level": level, "text": g[0].strip(), "line": self.line(c)})
+                    self.pending_questions = []  # nouvel exercice
                     i = text_start = g[1]
                     continue
             elif m_beg:
@@ -363,6 +383,16 @@ class _Parser:
                     blocks.append(self.image_block(g[0].strip(), opts[0] if opts else "", c))
                     i = text_start = g[1]
                     continue
+            elif s.startswith("\\correction", c) and not s[c + len("\\correction"):c + len("\\correction") + 1].isalpha():
+                brace = c + len("\\correction")
+                while brace < end and s[brace] in " \t\n":
+                    brace += 1
+                g = read_group(s, brace)
+                if g:
+                    flush(c)
+                    blocks.append(self.correction_block(c, brace + 1, g[1] - 1))
+                    i = text_start = g[1]
+                    continue
             elif s.startswith("\\numerique", c):
                 args, j = [], c + len("\\numerique")
                 for _ in range(3):
@@ -381,6 +411,39 @@ class _Parser:
         flush(end)
         return blocks
 
+    def _nested(self, start: int, end: int) -> list:
+        """Contenu d'un bloc (bloc illustré, correction) : les questions qui s'y trouveraient sont ignorées et ne
+        changent ni la numérotation des questions (donc leurs exercices) ni l'exercice en cours."""
+        q_index, pending = self.q_index, list(self.pending_questions)
+        items = []
+        for item in self.parse_body(start, end):
+            if item["type"] in QUESTION_TYPES:
+                self.result.warnings.append({"line": item["line"], "level": "warning",
+                                             "message": "Question placée dans un bloc : sors-la du bloc pour qu'elle soit corrigée automatiquement."})
+            else:
+                items.append(item)
+        self.q_index, self.pending_questions = q_index, pending
+        return items
+
+    def correction_block(self, at: int, inner_start: int, inner_end: int) -> dict:
+        """\\correction{…} hors d'une question : correction détaillée des questions de l'exercice en cours.
+        Gardée sur le serveur ; l'élève ne la reçoit qu'après avoir répondu à toutes ces questions."""
+        items = self._nested(inner_start, inner_end)
+        self.correction_index += 1
+        content = "\n\n".join(t for t in (_bloc_text(i) for i in items) if t)
+        block = {"type": "correction", "index": self.correction_index, "questions": list(self.pending_questions),
+                 "items": items, "content": content, "line": self.line(at)}
+        for key in self.pending_questions:
+            q = self.questions_by_key.get(key)
+            if q is not None and not q.get("correction"):
+                # Texte de la correction (sans les figures) : explication de l'exercice, montrée après la tentative
+                # et dans les corrigés d'évaluations.
+                q["correction"], q["shared_correction"] = content, self.correction_index
+        if not self.pending_questions:
+            self.warn(at, "Correction sans question avant elle dans cet exercice : l'élève pourra l'afficher quand il le souhaite.")
+        self.pending_questions = []
+        return block
+
     def env_block(self, name: str, at: int, inner_start: int, inner_end: int, blocks: list) -> None:
         s = self.src
         if name in BLOCK_KINDS:
@@ -395,15 +458,7 @@ class _Parser:
             if FIGURE_IN_BLOC_RE.search(s, inner_start, inner_end):
                 # Figure dans le bloc (exemple illustré, définition avec schéma) : le bloc garde son texte seul
                 # (recherche, tuteur) et reçoit ses éléments dans l'ordre, figures comprises, pour l'affichage.
-                q_index = self.q_index
-                items = []
-                for item in self.parse_body(inner_start, inner_end):
-                    if item["type"] in QUESTION_TYPES:
-                        self.result.warnings.append({"line": item["line"], "level": "warning",
-                                                     "message": "Question placée dans un bloc illustré : sors-la du bloc pour qu'elle soit corrigée automatiquement."})
-                    else:
-                        items.append(item)
-                self.q_index = q_index  # les numéros des questions (et donc leurs exercices) ne changent pas
+                items = self._nested(inner_start, inner_end)
                 bloc["items"] = items
                 bloc["content"] = "\n\n".join(_bloc_text(i) for i in items if _bloc_text(i))
             blocks.append(bloc)
@@ -477,6 +532,8 @@ class _Parser:
             "type": name, "index": self.q_index, "key": f"q{self.q_index}", "statement": args[0],
             "hints": hints[:3], "correction": correction, "difficulty": difficulty, "line": self.line(at),
         }
+        self.pending_questions.append(b["key"])
+        self.questions_by_key[b["key"]] = b
         if name == "qcm":
             n_correct = sum(c["correct"] for c in choices)
             if len(choices) < 2:
@@ -664,11 +721,15 @@ def public_blocks(blocks: list, reveal_answers: bool) -> list:
     hidden = {"correction", "hints", "answer", "tolerance", "accepted", "scoring"}
     out = []
     for b in blocks:
-        if b["type"] in QUESTION_TYPES:
+        if b["type"] == "correction":  # contenu ajouté par le serveur seulement après la tentative
+            out.append({"type": "correction", "index": b["index"], "questions": b["questions"], "locked": True, "line": b["line"]})
+        elif b["type"] in QUESTION_TYPES:
             q = {k: v for k, v in b.items() if k not in hidden}
             if "choices" in b:
                 q["choices"] = [{"text": c["text"]} for c in b["choices"]]
             out.append(q)
+        elif b.get("items"):  # bloc illustré : une correction pourrait s'y trouver
+            out.append({**b, "items": public_blocks(b["items"], reveal_answers)})
         else:
             out.append(b)
     return out

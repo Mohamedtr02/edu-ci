@@ -31,7 +31,7 @@ from app.services.figure_preview import request_figures, run_figures
 from app.services.latex_build import build_out, compiler_enabled, figure_preamble, request_build, run_build
 from app.services.lesson_deletion import blocked_message, chapter_usage, delete_chapter, delete_lesson, lesson_usage
 from app.services.lesson_files import copy_asset, is_text, read_project, store_asset, text_includes
-from app.services.latex_lesson import iter_blocks, parse_lesson, public_blocks, source_hash, template
+from app.services.latex_lesson import correction_figures, iter_blocks, parse_lesson, public_blocks, source_hash, template
 from app.services.lessons import (
     active_assets,
     can_edit,
@@ -41,6 +41,8 @@ from app.services.lessons import (
     is_library,
     make_current,
     require_edit,
+    reveal_corrections,
+    unlocked_corrections,
     visible_version,
 )
 from app.services.notifications import notify
@@ -244,7 +246,7 @@ def preview(data: PreviewIn, user: User = Depends(staff), db: Session = Depends(
             assets = active_assets(db, lesson.id)
             includes = text_includes(db, lesson.id)
     parsed = parse_lesson(data.source, set(assets), includes)
-    for _, b in iter_blocks(parsed.blocks):
+    for _, b in iter_blocks(parsed.blocks, include_corrections=True):  # aperçu : équipe pédagogique seulement
         if b["type"] == "image":
             b["asset_id"] = assets.get(b["path"])
     return {"meta": parsed.meta, "blocks": parsed.blocks, "warnings": parsed.warnings}
@@ -327,6 +329,13 @@ def build_figure(build_id: int, n: int, user: User = Depends(get_current_user), 
     build = _build_for_view(db, user, build_id)
     if n < 0 or n >= len(build.figures or []) or not build.figures[n]:
         raise HTTPException(status_code=404, detail="Figure indisponible.")
+    if build.lesson_id and user.role not in ("teacher", "admin"):
+        # Figure d'une correction détaillée : pas avant que l'élève ait répondu aux questions liées.
+        lesson = db.get(Lesson, build.lesson_id)
+        version = visible_version(db, user, lesson)
+        in_correction = correction_figures(version.blocks).get(n) if version else None
+        if in_correction is not None and (user.role != "student" or in_correction not in unlocked_corrections(db, user.id, lesson.id, version.blocks)):
+            raise HTTPException(status_code=404, detail="Figure indisponible.")
     # Affichée via <img> : le SVG ne peut pas exécuter de script ; la politique de sécurité l'interdit en plus.
     return Response(build.figures[n], media_type="image/svg+xml", headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'", "Cache-Control": "private, max-age=86400"})
 
@@ -625,8 +634,10 @@ def lesson_view(db: Session, user: User, lesson: Lesson, version: LessonVersion)
     """Contenu d'une version LaTeX pour la page de leçon (réponses masquées pour les élèves)."""
     staff_view = user.role in ("teacher", "admin")
     blocks = public_blocks(version.blocks, reveal_answers=staff_view)
+    if user.role == "student":  # corrections détaillées : seulement après les réponses aux questions liées
+        blocks = reveal_corrections(blocks, version.blocks, unlocked_corrections(db, user.id, lesson.id, version.blocks))
     ids = exercise_ids_by_key(db, lesson.id) if version.id == lesson.current_version_id else {}
-    for _, b in iter_blocks(blocks):
+    for _, b in iter_blocks(blocks, include_corrections=True):  # ici, seulement les corrections déjà autorisées
         if b["type"] in ("qcm", "vraifaux", "numerique", "courte"):
             b["exercise_id"] = ids.get(b["key"])
         elif b["type"] == "image":

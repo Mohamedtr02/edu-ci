@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -6,11 +6,12 @@ from sqlalchemy.orm import Session
 from app.core.constants import LEVELS
 from app.core.deps import get_current_user, require_roles
 from app.db.session import get_db
-from app.models import Attempt, Course, Exercise, Lesson, Subject, User
+from app.models import Attempt, Course, Exercise, LatexBuild, Lesson, LessonVersion, Subject, User
 from app.services.access import exercise_in_open_exam
 from app.services.grading import grade, solution
 from app.services.hints import served_hints
-from app.services.lessons import count_lessons, library_lesson_filter, visible_version
+from app.services.latex_build import compiler_enabled, request_build, run_build
+from app.services.lessons import count_lessons, library_lesson_filter, shared_correction, unlocked_corrections, visible_version
 
 router = APIRouter(tags=["catalogue"])
 
@@ -80,7 +81,7 @@ def get_course(course_id: int, user: User = Depends(get_current_user), db: Sessi
 
 
 @router.get("/lessons/{lesson_id}")
-def get_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_lesson(lesson_id: int, background: BackgroundTasks, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     from app.api.v1.library import lesson_view  # import local : évite une dépendance circulaire
 
     lesson = db.get(Lesson, lesson_id)
@@ -130,6 +131,12 @@ def get_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Sessi
         "exercises": out_ex,
     }
     if version is not None:
+        if compiler_enabled() and db.scalar(select(LatexBuild.id).where(LatexBuild.lesson_id == lesson.id, LatexBuild.source_hash == version.source_hash)) is None:
+            # Compilation absente (version ancienne, ou supprimée après une mise à jour du lecteur) : on la refait.
+            build = request_build(db, lesson.id, version.source_latex, version.assets or {})
+            db.commit()
+            if build.status == "pending":
+                background.add_task(run_build, build.id, version.source_latex, version.assets or {})
         out.update(lesson_view(db, user, lesson, version))
     return out
 
@@ -165,7 +172,17 @@ def attempt_exercise(
         chosen_index=response if exercise.kind in ("qcm", "vrai_faux") else None,
     ))
     db.commit()
-    return {"is_correct": result.is_correct, "score": result.score, "explanation": exercise.explanation, "kind": exercise.kind, **solution(exercise)}
+    shared = shared_correction(db, exercise)
+    unlocked = False
+    if shared is not None:
+        version = db.get(LessonVersion, db.get(Lesson, exercise.lesson_id).current_version_id)
+        unlocked = shared in unlocked_corrections(db, student.id, exercise.lesson_id, version.blocks)
+    return {
+        "is_correct": result.is_correct, "score": result.score, "kind": exercise.kind, **solution(exercise),
+        # Correction détaillée commune à plusieurs questions : affichée sous l'exercice, une fois toutes traitées.
+        "explanation": exercise.explanation if shared is None else "",
+        "correction_unlocked": shared if unlocked else None,
+    }
 
 
 # --- Création de contenu (enseignant / administrateur) ---------------------------------------
