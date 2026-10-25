@@ -76,6 +76,7 @@ class TutorRequest:
     level: str | None
     passages: list[TutorSource] = field(default_factory=list)
     mode: str = "exercice"
+    illustrations: list[dict] = field(default_factory=list)
 
     @property
     def general(self) -> bool:
@@ -103,6 +104,15 @@ def build_system(req: TutorRequest) -> str:
             where = f"{p.title} — {p.section}" if p.section else p.title
             lines.append(f"[{i}] {where} ({ORIGIN_LABEL.get(p.origin, p.origin)}{', ' + p.level if p.level else ''})\n{p.content}")
         context.append("Extraits de cours :\n" + "\n\n".join(lines))
+    if req.illustrations:
+        figs = []
+        for ill in req.illustrations:
+            text = " — ".join(t for t in (ill.get("caption"), ill.get("alt")) if t) or "sans légende ni description"
+            figs.append(f"[{ill['label']}] {text}")
+        context.append(
+            "Illustrations affichées sous ta réponse (tu ne vois pas leur contenu : n'en dis rien de plus que leur légende et "
+            "leur description ; tu peux y renvoyer l'élève, par exemple « regarde la Figure A ») :\n" + "\n".join(figs)
+        )
     if req.exercise and not req.exercise_attempted:
         rule = "Pour l'exercice en cours sur la plateforme, ne donne JAMAIS la réponse finale : guide l'élève jusqu'à ce qu'il la trouve."
     else:
@@ -154,9 +164,10 @@ class LocalTutor:
                 text = p.content if len(p.content) <= 500 else p.content[:500].rsplit(" ", 1)[0] + "…"
                 where = f"{p.title}" + (f" — {p.section}" if p.section else "")
                 extracts.append(f"[{i}] {where} :\n{text}")
+            figures = f"\n\nRegarde aussi {', '.join(i['label'] for i in req.illustrations)} ci-dessous." if req.illustrations else ""
             return (
                 "Voici les passages des cours qui correspondent le mieux à ta question :\n\n"
-                + "\n\n".join(extracts)
+                + "\n\n".join(extracts) + figures
                 + "\n\nLis-les, puis dis-moi ce que tu as compris ou ce qui reste flou. "
                 "(Mode sans IA générative : je cite les cours sans les reformuler.)"
             )

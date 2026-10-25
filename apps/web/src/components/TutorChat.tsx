@@ -11,6 +11,30 @@ interface Msg {
   content: string;
   sources?: Source[];
   general?: boolean;
+  illustrations?: Illustration[];
+}
+
+interface Illustration {
+  label: string;
+  type: "image" | "tikz";
+  url: string;
+  caption: string;
+  alt: string;
+  lesson_title: string;
+}
+
+function Illustrations({ items }: { items?: Illustration[] }) {
+  if (!items?.length) return null;
+  return (
+    <div className="row" style={{ marginTop: 8, alignItems: "flex-start" }}>
+      {items.map((ill) => (
+        <figure key={ill.url} className="lx-figure" style={{ maxWidth: 260 }}>
+          <img src={ill.url} alt={ill.alt || ill.caption || ill.label} style={{ maxHeight: 200 }} />
+          <figcaption><strong>{ill.label}</strong>{ill.caption ? ` — ${ill.caption}` : ""} <span className="muted">({ill.lesson_title})</span></figcaption>
+        </figure>
+      ))}
+    </div>
+  );
 }
 
 const ORIGIN: Record<string, string> = { enseignant: "cours de ton professeur", "edu-ci": "Edu-CI", document: "document" };
@@ -89,12 +113,12 @@ export default function TutorChat({
     setMessages((m) => [...m, { role: "user", content: message }]);
     setText("");
     try {
-      const res = await api<{ conversation_id: number; reply: string; remaining: number; sources: Source[]; general: boolean }>("/ai/chat", {
+      const res = await api<{ conversation_id: number; reply: string; remaining: number; sources: Source[]; general: boolean; illustrations: Illustration[] }>("/ai/chat", {
         body: { message, conversation_id: convId, lesson_id: lessonId, exercise_id: exerciseId, subject_id: subjectId, mode },
       });
       setConvId(res.conversation_id);
       setRemaining(res.remaining);
-      setMessages((m) => [...m, { role: "assistant", content: res.reply, sources: res.sources, general: res.general }]);
+      setMessages((m) => [...m, { role: "assistant", content: res.reply, sources: res.sources, general: res.general, illustrations: res.illustrations }]);
       onConversation?.(res.conversation_id);
     } catch (err) {
       setError(errorText(err));
@@ -110,6 +134,7 @@ export default function TutorChat({
         {messages.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`}>
             {m.role === "assistant" ? <RichText text={m.content} /> : m.content}
+            {m.role === "assistant" && <Illustrations items={m.illustrations} />}
             {m.role === "assistant" && <Sources sources={m.sources} general={m.general} />}
           </div>
         ))}

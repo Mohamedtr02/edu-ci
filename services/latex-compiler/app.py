@@ -25,7 +25,7 @@ TIMEOUT = int(os.environ.get("COMPILE_TIMEOUT", "240"))
 MAX_FILES_BYTES = 30 * 1024 * 1024
 CLS = Path(__file__).with_name("educi.cls")
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_\-. /]+$")
-ERROR_RE = re.compile(r"error: [^:\n]*?\.tex:(\d+): (.+)")
+ERROR_RE = re.compile(r"error: ([^:\n]+?):(\d+): (.+)")
 FIGURE_HEADER = r"""\documentclass[tikz,border=3pt]{standalone}
 \usepackage{amsmath,amssymb,xcolor}
 \usetikzlibrary{calc,arrows.meta,positioning,patterns,angles,quotes,intersections}
@@ -69,7 +69,12 @@ def _tectonic(cwd: Path, name: str, timeout: int) -> tuple[bool, str, list[dict]
     log_file = cwd / (Path(name).stem + ".log")
     log = log_file.read_text(errors="replace") if log_file.exists() else ""
     output = (proc.stdout or "") + (proc.stderr or "")
-    errors = [{"line": int(m.group(1)), "message": m.group(2).strip()} for m in ERROR_RE.finditer(output)]
+    errors = []
+    for m in ERROR_RE.finditer(output):
+        file = m.group(1).strip()
+        main = file in (name, Path(name).stem)
+        # Erreur dans un fichier inclus (\input) : on indique le fichier, la ligne est celle de ce fichier.
+        errors.append({"line": int(m.group(2)), "message": m.group(3).strip(), "file": None if main else (file if file.endswith(".tex") else f"{file}.tex")})
     if proc.returncode != 0 and not errors:
         tail = [line for line in output.splitlines() if line.strip()][-3:]
         errors = [{"line": None, "message": " ".join(tail) or "Échec de la compilation."}]

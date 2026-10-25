@@ -13,7 +13,7 @@ export type Block =
   | { type: "bloc"; kind: string; label: string; title: string | null; content: string; line: number }
   | Question
   | { type: "tikz"; figure: number; source: string; caption: string | null; line: number }
-  | { type: "image"; path: string; width: string | null; caption: string | null; asset_id?: number | null; line: number }
+  | { type: "image"; path: string; width: string | null; caption: string | null; asset_id?: number | null; alt?: string; line: number }
   | { type: "raw"; env: string; content: string; line: number };
 
 type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; exercise_id?: number | null; line: number };
@@ -163,7 +163,7 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
             case "image":
               return (
                 <figure key={n} className="lx-figure" {...clickable(b.line)}>
-                  {b.asset_id ? <img src={`/api/v1/lesson-assets/${b.asset_id}`} alt={b.caption || b.path} style={{ maxWidth: "100%", width: b.width?.includes("cm") ? `${parseFloat(b.width) * 38}px` : undefined }} />
+                  {b.asset_id ? <img src={`/api/v1/lesson-assets/${b.asset_id}`} alt={b.alt || b.caption || b.path} style={{ maxWidth: "100%", width: b.width?.includes("cm") ? `${parseFloat(b.width) * 38}px` : undefined }} />
                     : <div className="lx-placeholder">Image manquante : {b.path}</div>}
                   {b.caption && <figcaption><LatexText text={b.caption} /></figcaption>}
                 </figure>

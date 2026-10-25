@@ -1,6 +1,5 @@
 """Bibliothèque pédagogique et éditeur LaTeX intégré (administrateur et enseignants)."""
 import unicodedata
-from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -25,7 +24,9 @@ from app.models import (
     User,
 )
 from app.services.access import teacher_class_ids, teacher_subject_in_class
+from app.services import blob_storage
 from app.services.latex_build import build_out, compiler_enabled, request_build, run_build
+from app.services.lesson_files import copy_asset, is_text, read_project, store_asset, text_includes
 from app.services.latex_lesson import parse_lesson, public_blocks, source_hash, template
 from app.services.lessons import (
     active_assets,
@@ -43,7 +44,6 @@ from app.services.notifications import notify
 router = APIRouter(tags=["bibliothèque"])
 staff = require_roles("teacher", "admin")
 
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".pdf": "application/pdf"}
 MAX_ASSET_BYTES = 5 * 1024 * 1024
 
 
@@ -168,9 +168,24 @@ def create_lesson(chapter_id: int, data: LessonIn, user: User = Depends(staff), 
 # --- Éditeur -----------------------------------------------------------------------------------------
 
 
+def _latex_for(path: str) -> str:
+    if path.endswith(".tex"):
+        return f"\\input{{{path[:-4]}}}"
+    if path.endswith((".sty", ".bib")):
+        return f"\\usepackage{{{path.rsplit('/', 1)[-1][:-4]}}}" if path.endswith(".sty") else ""
+    return f"\\includegraphics[width=0.6\\linewidth]{{{path}}}"
+
+
+def _asset_out(a: LessonAsset) -> dict:
+    return {
+        "id": a.id, "path": a.path, "mime": a.mime, "size": a.size, "width": a.width, "height": a.height,
+        "description": a.description, "kind": "texte" if is_text(a.path) else "image", "latex": _latex_for(a.path),
+    }
+
+
 def _assets_out(db: Session, lesson_id: int) -> list[dict]:
     rows = db.scalars(select(LessonAsset).where(LessonAsset.lesson_id == lesson_id, LessonAsset.active.is_(True)).order_by(LessonAsset.path))
-    return [{"id": a.id, "path": a.path, "mime": a.mime, "size": a.size} for a in rows]
+    return [_asset_out(a) for a in rows]
 
 
 @router.get("/lessons/{lesson_id}/edit")
@@ -216,11 +231,13 @@ class PreviewIn(BaseModel):
 def preview(data: PreviewIn, user: User = Depends(staff), db: Session = Depends(get_db)):
     """Aperçu instantané (sans compilation) : blocs, métadonnées et avertissements avec numéro de ligne."""
     assets: dict[str, int] = {}
+    includes: dict[str, str] = {}
     if data.lesson_id:
         lesson = db.get(Lesson, data.lesson_id)
         if lesson and can_edit(user, lesson):
             assets = active_assets(db, lesson.id)
-    parsed = parse_lesson(data.source, set(assets))
+            includes = text_includes(db, lesson.id)
+    parsed = parse_lesson(data.source, set(assets), includes)
     for b in parsed.blocks:
         if b["type"] == "image":
             b["asset_id"] = assets.get(b["path"])
@@ -282,25 +299,51 @@ def build_figure(build_id: int, n: int, user: User = Depends(get_current_user), 
 @router.post("/lessons/{lesson_id}/assets", status_code=201)
 async def upload_asset(lesson_id: int, file: UploadFile = File(...), path: str = Form(""), user: User = Depends(staff), db: Session = Depends(get_db)):
     lesson = require_edit(user, db.get(Lesson, lesson_id))
-    name = (path or f"images/{file.filename or ''}").strip().replace("\\", "/")
-    p = PurePosixPath(name)
-    ext = p.suffix.lower()
-    if ext not in IMAGE_TYPES or p.is_absolute() or ".." in p.parts or not all(part.replace("-", "").replace("_", "").replace(".", "").isalnum() for part in p.parts):
-        raise HTTPException(status_code=422, detail="Nom de fichier invalide : lettres, chiffres, - et _ uniquement ; formats PNG, JPG, SVG ou PDF.")
-    data = await file.read(MAX_ASSET_BYTES + 1)
-    if len(data) > MAX_ASSET_BYTES:
-        raise HTTPException(status_code=413, detail="Image trop volumineuse (5 Mo maximum).")
-    signatures = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".jpeg": b"\xff\xd8", ".pdf": b"%PDF"}
-    if ext in signatures and not data.startswith(signatures[ext]):
-        raise HTTPException(status_code=422, detail="Le contenu du fichier ne correspond pas à son extension.")
-    if ext == ".svg" and (b"<script" in data.lower() or b"<svg" not in data.lower()):
-        raise HTTPException(status_code=422, detail="SVG refusé (contenu actif ou fichier invalide).")
-    for old in db.scalars(select(LessonAsset).where(LessonAsset.lesson_id == lesson.id, LessonAsset.path == str(p), LessonAsset.active.is_(True))):
-        old.active = False  # remplacé, mais conservé pour les versions existantes
-    asset = LessonAsset(lesson_id=lesson.id, path=str(p), mime=IMAGE_TYPES[ext], size=len(data), data=data, created_by=user.id)
-    db.add(asset)
+    name = path or f"images/{file.filename or ''}"
+    asset = store_asset(db, lesson, name, await file.read(MAX_ASSET_BYTES + 1), user)
     db.commit()
-    return {"id": asset.id, "path": asset.path, "mime": asset.mime, "size": asset.size, "latex": f"\\includegraphics[width=0.6\\linewidth]{{{asset.path}}}"}
+    return _asset_out(asset)
+
+
+class AssetPatch(BaseModel):
+    description: str = Field(max_length=500)
+
+
+@router.patch("/lesson-assets/{asset_id}")
+def describe_asset(asset_id: int, data: AssetPatch, user: User = Depends(staff), db: Session = Depends(get_db)):
+    """Texte alternatif de l'image : lu par les lecteurs d'écran et par le tuteur (qui ne « voit » pas l'image)."""
+    asset = db.get(LessonAsset, asset_id)
+    if asset is None:
+        raise HTTPException(status_code=404, detail="Fichier introuvable.")
+    require_edit(user, db.get(Lesson, asset.lesson_id))
+    asset.description = data.description.strip()
+    db.commit()
+    return _asset_out(asset)
+
+
+@router.post("/lessons/{lesson_id}/import")
+async def import_project(lesson_id: int, file: UploadFile = File(...), user: User = Depends(staff), db: Session = Depends(get_db)):
+    """Importe un .tex ou un projet .zip (fichier principal + images et fichiers inclus, sous-dossiers compris)."""
+    lesson = require_edit(user, db.get(Lesson, lesson_id))
+    data = await file.read(50 * 1024 * 1024 + 1)
+    if len(data) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Archive trop volumineuse (50 Mo au plus).")
+    report = read_project(file.filename or "", data)
+    imported, ignored = [], list(report.ignored)
+    for path, content in sorted(report.files.items()):
+        try:
+            store_asset(db, lesson, path, content, user)
+            imported.append(path)
+        except HTTPException as e:
+            ignored.append(f"{path} ({e.detail})")
+    lesson.draft_latex = report.source
+    db.commit()
+    assets = active_assets(db, lesson.id)
+    parsed = parse_lesson(report.source, set(assets), text_includes(db, lesson.id))
+    return {
+        "main": report.main, "imported": imported, "ignored": ignored, "warnings": parsed.warnings,
+        "source": report.source, "assets": _assets_out(db, lesson.id),
+    }
 
 
 @router.delete("/lesson-assets/{asset_id}", status_code=204)
@@ -323,10 +366,11 @@ def get_asset(asset_id: int, user: User = Depends(get_current_user), db: Session
         version = visible_version(db, user, lesson)
         if version is None or asset_id not in (version.assets or {}).values():
             raise HTTPException(status_code=404, detail="Fichier introuvable.")
-    headers = {"Cache-Control": "private, max-age=86400"}
+    headers = {"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
     if asset.mime == "image/svg+xml":
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
-    return Response(asset.data, media_type=asset.mime, headers=headers)
+    media = "text/plain; charset=utf-8" if is_text(asset.path) else asset.mime
+    return Response(blob_storage.load(asset), media_type=media, headers=headers)
 
 
 # --- Versions, validation, copie ---------------------------------------------------------------------
@@ -352,7 +396,7 @@ class ValidateIn(BaseModel):
 
 
 @router.post("/lessons/{lesson_id}/validate")
-def validate(lesson_id: int, data: ValidateIn, user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+def validate(lesson_id: int, data: ValidateIn, background: BackgroundTasks, user: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
     """Administrateur : une version de la bibliothèque devient la version de référence visible des élèves."""
     lesson = db.get(Lesson, lesson_id)
     if lesson is None or not is_library(lesson):
@@ -362,7 +406,10 @@ def validate(lesson_id: int, data: ValidateIn, user: User = Depends(require_role
         raise HTTPException(status_code=404, detail="Version introuvable.")
     lesson.status = "validated"
     make_current(db, lesson, version)
+    build = request_build(db, lesson.id, version.source_latex, version.assets)  # PDF et figures pour les élèves
     db.commit()
+    if build.status == "pending":
+        background.add_task(run_build, build.id, version.source_latex, version.assets)
     return {"id": lesson.id, "status": lesson.status, "current_version_id": version.id}
 
 
@@ -396,8 +443,7 @@ def copy_lesson(lesson_id: int, user: User = Depends(require_roles("teacher")), 
     if original.current_version_id:  # les images suivent la copie
         version = db.get(LessonVersion, original.current_version_id)
         for path, asset_id in (version.assets or {}).items():
-            a = db.get(LessonAsset, asset_id)
-            db.add(LessonAsset(lesson_id=copy.id, path=path, mime=a.mime, size=a.size, data=a.data, created_by=user.id))
+            copy_asset(db, db.get(LessonAsset, asset_id), copy, user)
     db.commit()
     return {"id": copy.id}
 
@@ -495,6 +541,9 @@ def lesson_view(db: Session, user: User, lesson: Lesson, version: LessonVersion)
             b["exercise_id"] = ids.get(b["key"])
         elif b["type"] == "image":
             b["asset_id"] = (version.assets or {}).get(b["path"])
+            if b["asset_id"]:
+                a = db.get(LessonAsset, b["asset_id"])
+                b["alt"] = a.description if a else ""
     build = db.scalar(select(LatexBuild).where(LatexBuild.lesson_id == lesson.id, LatexBuild.source_hash == version.source_hash))
     return {
         "format": "latex",

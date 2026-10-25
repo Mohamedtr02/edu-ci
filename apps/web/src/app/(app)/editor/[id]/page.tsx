@@ -12,12 +12,12 @@ import { useAction, useApi } from "@/lib/hooks";
 import type { SchoolClass } from "@/lib/types";
 
 type Warn = { line: number; message: string; level: "warning" | "error" };
-type Build = { id: number; status: "pending" | "ready" | "error"; errors: { line: number | null; message: string }[]; figures: boolean[]; seconds: number | null; log_tail: string };
+type Build = { id: number; status: "pending" | "ready" | "error"; errors: { line: number | null; message: string; file?: string | null }[]; figures: boolean[]; seconds: number | null; log_tail: string };
 type Version = { id: number; number: number; note: string; created_at: string; current: boolean };
 interface EditData {
   id: number; title: string; status: string; library: boolean; source: string; compiler: boolean;
   chapter: { id: number; title: string; level: string; series: string[]; subject_id: number };
-  assets: { id: number; path: string; mime: string; size: number }[];
+  assets: { id: number; path: string; mime: string; size: number; width: number | null; height: number | null; description: string; kind: "image" | "texte"; latex: string }[];
   versions: Version[];
   build: Build | null;
 }
@@ -200,7 +200,15 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
             </div>
           )}
           {tab === "pdf" && <PdfTab build={build} compiler={initial.compiler} onLine={(l) => editor.current?.gotoLine(l)} />}
-          {tab === "fichiers" && <FilesTab lessonId={lessonId} assets={assets} setAssets={setAssets} onInsert={(s) => editor.current?.insert(s)} />}
+          {tab === "fichiers" && (
+            <FilesTab
+              lessonId={lessonId}
+              assets={assets}
+              setAssets={setAssets}
+              onInsert={(s) => editor.current?.insert(s)}
+              onImported={(src) => { editor.current?.setValue(src); setSource(src); setNotice("Projet importé : vérifie l'aperçu puis crée une version."); }}
+            />
+          )}
           {tab === "versions" && (
             <VersionsTab
               versions={versions}
@@ -239,7 +247,9 @@ function PdfTab({ build, compiler, onLine }: { build: Build | null; compiler: bo
           <strong>La compilation a échoué.</strong>
           <ul style={{ margin: "0.4rem 0 0", paddingLeft: "1.1rem" }}>
             {build.errors.map((e, i) => (
-              <li key={i} className={e.line ? "editor-warn" : undefined} onClick={() => e.line && onLine(e.line)}>{e.line ? `Ligne ${e.line} : ` : ""}{e.message}</li>
+              <li key={i} className={e.line && !e.file ? "editor-warn" : undefined} onClick={() => e.line && !e.file && onLine(e.line)}>
+                {e.file ? `Fichier ${e.file}, ligne ${e.line} : ` : e.line ? `Ligne ${e.line} : ` : ""}{e.message}
+              </li>
             ))}
           </ul>
         </div>
@@ -254,14 +264,48 @@ function PdfTab({ build, compiler, onLine }: { build: Build | null; compiler: bo
   );
 }
 
-function FilesTab({ lessonId, assets, setAssets, onInsert }: { lessonId: number; assets: EditData["assets"]; setAssets: (a: EditData["assets"]) => void; onInsert: (s: string) => void }) {
+type Asset = EditData["assets"][number];
+type ImportReport = { main: string; imported: string[]; ignored: string[]; warnings: Warn[]; source: string; assets: Asset[] };
+
+function FilesTab({ lessonId, assets, setAssets, onInsert, onImported }: {
+  lessonId: number; assets: Asset[]; setAssets: (a: Asset[]) => void; onInsert: (s: string) => void; onImported: (source: string) => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [path, setPath] = useState("");
+  const [report, setReport] = useState<ImportReport | null>(null);
   const { run, busy, error } = useAction();
+  const images = assets.filter((a) => a.kind === "image");
+  const texts = assets.filter((a) => a.kind === "texte");
+  const replace = (a: Asset) => setAssets([...assets.filter((x) => x.path !== a.path), a].sort((x, y) => x.path.localeCompare(y.path)));
+
   return (
     <div className="stack">
-      <p className="small muted">Images utilisées par <code>\includegraphics</code> (PNG, JPG, SVG ou PDF, 5 Mo maximum). Le chemin doit être identique à celui écrit dans le LaTeX.</p>
       <ErrorBox message={error} />
+      <section className="card flat stack tight">
+        <strong>Importer un projet LaTeX</strong>
+        <span className="small muted">Un fichier .tex, ou une archive .zip avec le fichier principal, ses images et ses fichiers inclus (sous-dossiers compris). Le brouillon actuel est remplacé.</span>
+        <input type="file" accept=".zip,.tex" disabled={busy} onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f || !window.confirm(`Importer « ${f.name} » ? Le contenu actuel de l'éditeur sera remplacé (les versions déjà créées ne changent pas).`)) return;
+          run(async () => {
+            const form = new FormData();
+            form.append("file", f);
+            const r = await api<ImportReport>(`/lessons/${lessonId}/import`, { form });
+            setReport(r);
+            setAssets(r.assets);
+            onImported(r.source);
+          });
+        }} />
+        {report && (
+          <div className={`alert ${report.warnings.some((w) => w.level === "error") ? "" : "success"} small`}>
+            Fichier principal : <code>{report.main}</code> · {report.imported.length} fichier(s) importé(s).
+            {report.ignored.length > 0 && <div>Ignorés : {report.ignored.join(" ; ")}</div>}
+            {report.warnings.length > 0 && <ul style={{ margin: "0.3rem 0 0", paddingLeft: "1.1rem" }}>{report.warnings.map((w, i) => <li key={i}>Ligne {w.line} : {w.message}</li>)}</ul>}
+          </div>
+        )}
+      </section>
+
       <form className="stack tight" onSubmit={(e) => {
         e.preventDefault();
         if (!file) return;
@@ -269,31 +313,71 @@ function FilesTab({ lessonId, assets, setAssets, onInsert }: { lessonId: number;
           const form = new FormData();
           form.append("file", file);
           form.append("path", path || `images/${file.name}`);
-          const a = await api<{ id: number; path: string; mime: string; size: number; latex: string }>(`/lessons/${lessonId}/assets`, { form });
-          setAssets([...assets.filter((x) => x.path !== a.path), a].sort((x, y) => x.path.localeCompare(y.path)));
-          onInsert(a.latex);
+          const a = await api<Asset>(`/lessons/${lessonId}/assets`, { form });
+          replace(a);
+          if (a.latex) onInsert(a.latex);
           setFile(null);
           setPath("");
         });
       }}>
-        <input type="file" accept=".png,.jpg,.jpeg,.svg,.pdf" onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f && !path) setPath(`images/${f.name.replace(/[^A-Za-z0-9._-]/g, "-")}`); }} />
-        <Field label="Chemin dans le LaTeX">{(fid) => <input id={fid} value={path} onChange={(e) => setPath(e.target.value)} placeholder="images/triangle.png" />}</Field>
+        <strong className="small">Ajouter un fichier</strong>
+        <input type="file" accept=".png,.jpg,.jpeg,.svg,.pdf,.tex,.sty" onChange={(e) => {
+          const f = e.target.files?.[0] ?? null;
+          setFile(f);
+          if (f) setPath(`${/\.(tex|sty)$/i.test(f.name) ? "" : "images/"}${f.name.replace(/[^A-Za-z0-9._-]/g, "-")}`);
+        }} />
+        <Field label="Chemin dans le LaTeX" hint="Identique à celui de \includegraphics ou \input.">{(fid) => <input id={fid} value={path} onChange={(e) => setPath(e.target.value)} placeholder="images/triangle.png" />}</Field>
         <div><button className="btn primary sm" disabled={busy || !file}>Ajouter et insérer</button></div>
       </form>
-      {assets.length === 0 ? <p className="muted small">Aucun fichier.</p> : (
+
+      {images.length === 0 && texts.length === 0 && <p className="muted small">Aucun fichier.</p>}
+      {images.map((a) => <ImageRow key={a.id} asset={a} onInsert={onInsert} onChange={replace} onRemove={() => setAssets(assets.filter((x) => x.id !== a.id))} />)}
+      {texts.length > 0 && (
         <ul className="list">
-          {assets.map((a) => (
+          {texts.map((a) => (
             <li key={a.id} className="row between">
               <span><code>{a.path}</code> <span className="small muted">{Math.ceil(a.size / 1024)} Ko</span></span>
               <span className="row">
-                <button className="btn sm" onClick={() => onInsert(`\\includegraphics[width=0.6\\linewidth]{${a.path}}`)}>Insérer</button>
-                <button className="btn sm danger" disabled={busy} onClick={() => window.confirm(`Retirer ${a.path} ?`) && run(async () => { await api(`/lesson-assets/${a.id}`, { method: "DELETE" }); setAssets(assets.filter((x) => x.id !== a.id)); })}>✕</button>
+                {a.latex && <button className="btn sm" onClick={() => onInsert(a.latex)}>Insérer</button>}
+                <a className="btn sm" href={`/api/v1/lesson-assets/${a.id}`} target="_blank" rel="noreferrer">Voir</a>
+                <RemoveButton asset={a} onRemoved={() => setAssets(assets.filter((x) => x.id !== a.id))} />
               </span>
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+function RemoveButton({ asset, onRemoved }: { asset: Asset; onRemoved: () => void }) {
+  const { run, busy } = useAction();
+  return <button className="btn sm danger" disabled={busy} onClick={() => window.confirm(`Retirer ${asset.path} ? Les versions déjà créées le gardent.`) && run(async () => { await api(`/lesson-assets/${asset.id}`, { method: "DELETE" }); onRemoved(); })}>✕</button>;
+}
+
+function ImageRow({ asset, onInsert, onChange, onRemove }: { asset: Asset; onInsert: (s: string) => void; onChange: (a: Asset) => void; onRemove: () => void }) {
+  const [description, setDescription] = useState(asset.description);
+  const { run, busy, error } = useAction();
+  const dirty = description !== asset.description;
+  return (
+    <article className="card flat row" style={{ alignItems: "flex-start", flexWrap: "nowrap", gap: "0.8rem" }}>
+      {asset.mime === "application/pdf"
+        ? <div className="lx-placeholder" style={{ width: 96, flex: "none" }}>PDF</div>
+        : <img src={`/api/v1/lesson-assets/${asset.id}`} alt={asset.description || asset.path} style={{ width: 96, height: 72, objectFit: "contain", background: "#fff", borderRadius: 6, flex: "none" }} />}
+      <div className="grow stack tight">
+        <div className="row between">
+          <code className="small">{asset.path}</code>
+          <span className="small muted">{asset.width && asset.height ? `${asset.width}×${asset.height} px · ` : ""}{Math.ceil(asset.size / 1024)} Ko</span>
+        </div>
+        <ErrorBox message={error} />
+        <input aria-label={`Description de ${asset.path}`} placeholder="Description (texte alternatif, aussi lue par le tuteur)" value={description} maxLength={500} onChange={(e) => setDescription(e.target.value)} />
+        <div className="row">
+          {dirty && <button className="btn sm primary" disabled={busy} onClick={() => run(async () => onChange(await api<Asset>(`/lesson-assets/${asset.id}`, { method: "PATCH", body: { description } })))}>Enregistrer la description</button>}
+          <button className="btn sm" onClick={() => onInsert(asset.latex)}>Insérer</button>
+          <RemoveButton asset={asset} onRemoved={onRemove} />
+        </div>
+      </div>
+    </article>
   );
 }
 

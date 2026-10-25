@@ -29,6 +29,7 @@ class Document(Base):
     # Contenu du fichier, en base : les hébergements gratuits n'ont pas de disque persistant.
     # Chargé seulement à la demande (deferred) pour ne pas alourdir les listes.
     data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    storage_key: Mapped[str | None] = mapped_column(String(300), nullable=True)  # stockage « s3 »
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(12), default="processing")  # processing | ready | error
     error: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -29,6 +29,8 @@ class AIMessage(Base):
     # Extraits de documents utilisés pour la réponse (RAG) : [{document_id, title, kind, page}]
     sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
     provider: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Illustrations de la leçon montrées avec la réponse : [{type: image|tikz, asset_id|build_id, figure, caption}]
+    illustrations: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # True : réponse sans appui sur un cours Edu-CI (explication générale, signalée à l'élève)
     general: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

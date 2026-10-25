@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     compiler_url: str | None = None
     compiler_token: str | None = None
 
+    # Stockage des fichiers (images, documents) : « db » (PostgreSQL) ou « s3 » (Cloudflare R2, Supabase Storage…)
+    storage_backend: str = "db"
+    s3_endpoint: str | None = None
+    s3_bucket: str | None = None
+    s3_access_key: str | None = None
+    s3_secret_key: str | None = None
+    s3_region: str | None = None
+
     @field_validator("database_url")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:

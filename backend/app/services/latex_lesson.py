@@ -77,6 +77,7 @@ class Parsed:
     warnings: list = field(default_factory=list)  # [{line, message, level}]
     images: list = field(default_factory=list)  # chemins utilisés par \includegraphics
     figure_sources: list = field(default_factory=list)  # sources TikZ, dans l'ordre
+    includes: list = field(default_factory=list)  # fichiers inclus (\input) effectivement utilisés
 
     @property
     def questions(self) -> list:
@@ -134,19 +135,83 @@ def _split_list(value: str, seps: str = ";,") -> list[str]:
     return [p.strip() for p in re.split(f"[{re.escape(seps)}]", value) if p.strip()]
 
 
+INPUT_RE = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
+MAX_INPUT_DEPTH = 3
+
+
+def _resolve(name: str, includes: dict[str, str]) -> str | None:
+    name = name.strip()
+    for candidate in (name, f"{name}.tex"):
+        if candidate in includes:
+            return candidate
+    return None
+
+
+def expand_inputs(src: str, includes: dict[str, str], *, file: str = "", main_line: int | None = None, depth: int = 0,
+                  missing: list | None = None, used: set | None = None) -> tuple[str, list[tuple[str, int, int]]]:
+    """Insère le contenu des \\input / \\include connus. Renvoie le texte et, pour chaque ligne produite,
+    (fichier d'origine, ligne dans ce fichier, ligne correspondante du fichier principal)."""
+    out_lines: list[str] = []
+    out_map: list[tuple[str, int, int]] = []
+    for i, line in enumerate(strip_comments(src).split("\n"), start=1):
+        ml = main_line if main_line is not None else i
+        here = (file, i, ml)
+        cur, cur_map, pos = "", here, 0
+        for m in INPUT_RE.finditer(line):
+            cur += line[pos : m.start()]
+            pos = m.end()
+            target = _resolve(m.group(1), includes)
+            if target is None or depth >= MAX_INPUT_DEPTH:
+                if missing is not None and target is None:
+                    missing.append((ml, m.group(1).strip()))
+                cur += m.group(0)
+                continue
+            if used is not None:
+                used.add(target)
+            text, tmap = expand_inputs(includes[target], includes, file=target, main_line=ml, depth=depth + 1, missing=missing, used=used)
+            parts = text.split("\n")
+            cur += parts[0]
+            for k, part in enumerate(parts[1:], start=1):
+                out_lines.append(cur)
+                out_map.append(cur_map)
+                cur, cur_map = part, tmap[k] if k < len(tmap) else (target, k + 1, ml)
+        cur += line[pos:]
+        out_lines.append(cur)
+        out_map.append(cur_map)
+    return "\n".join(out_lines), out_map
+
+
 class _Parser:
-    def __init__(self, src: str, known_assets: set[str] | None):
+    def __init__(self, src: str, known_assets: set[str] | None, includes: dict[str, str] | None = None):
+        self.linemap: list[tuple[str, int, int]] | None = None
+        missing: list = []
+        used: set = set()
+        if includes is not None:
+            src, self.linemap = expand_inputs(src, includes, missing=missing, used=used)
         self.src = strip_comments(src)
         self.line_starts = [0] + [m.end() for m in re.finditer(r"\n", self.src)]
         self.known_assets = known_assets
         self.result = Parsed(meta={}, blocks=[])
+        self.result.includes = sorted(used)
         self.q_index = 0
+        for line, name in missing:
+            self.result.warnings.append({"line": line, "message": f"Fichier inclus introuvable : « {name} ». Ajoute-le dans les fichiers de la leçon.", "level": "error"})
+
+    def _origin(self, idx: int) -> tuple[str, int, int]:
+        raw = bisect.bisect_right(self.line_starts, idx)
+        if self.linemap and 0 < raw <= len(self.linemap):
+            return self.linemap[raw - 1]
+        return ("", raw, raw)
 
     def line(self, idx: int) -> int:
-        return bisect.bisect_right(self.line_starts, idx)
+        """Ligne du fichier principal (pour aller à la bonne ligne dans l'éditeur)."""
+        return self._origin(idx)[2]
 
     def warn(self, idx: int, message: str, level: str = "warning") -> None:
-        self.result.warnings.append({"line": self.line(idx), "message": message, "level": level})
+        file, file_line, main_line = self._origin(idx)
+        if file:
+            message += f" (fichier {file}, ligne {file_line})"
+        self.result.warnings.append({"line": main_line, "message": message, "level": level})
 
     # --- Métadonnées -------------------------------------------------------------------------
     def parse_meta(self, preamble: str) -> None:
@@ -392,8 +457,9 @@ class _Parser:
         return {"type": "image", "path": path, "width": width.group(1).strip() if width else None, "caption": None, "line": self.line(at)}
 
 
-def parse_lesson(src: str, known_assets: set[str] | None = None) -> Parsed:
-    return _Parser(src, known_assets).parse()
+def parse_lesson(src: str, known_assets: set[str] | None = None, includes: dict[str, str] | None = None) -> Parsed:
+    """includes : contenu des fichiers .tex de la leçon (pour \\input) ; None = ne pas les résoudre."""
+    return _Parser(src, known_assets, includes).parse()
 
 
 def search_text(parsed: Parsed) -> str:

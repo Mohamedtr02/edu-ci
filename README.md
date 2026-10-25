@@ -76,7 +76,7 @@ backend/app/
                  ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         116 tests (pytest)
+  tests/         127 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -176,6 +176,26 @@ docker compose -f infra/docker-compose.yml up -d latex   # première fois : 10 �
 
 avec `COMPILER_URL` et `COMPILER_TOKEN` dans `backend/.env` (voir `.env.example`). Sans ce service, tout fonctionne
 sauf le bouton « Compiler le PDF ».
+
+### Images, figures et projets LaTeX
+
+- **Import** (onglet *Fichiers* de l'éditeur) : un `.tex` seul ou une archive `.zip` (export d'un autre outil, dossier
+  compressé) avec le fichier principal, ses images (PNG, JPG, SVG, PDF), ses fichiers inclus (`\input`, `\include`) et
+  ses packages (`.sty`), sous-dossiers compris. Refusés : chemins dangereux (`../`, absolus), liens symboliques, fichiers
+  de plus de 5 Mo, archives de plus de 40 Mo décompressées ou anormalement compressées, contenu qui ne correspond pas à
+  l'extension, SVG avec script. Le compte rendu liste les fichiers importés, ignorés, et les images ou inclusions manquantes.
+- **Fichiers inclus** lus par l'aperçu ; une erreur dans un fichier inclus indique ce fichier et sa ligne.
+- **Images** : dimensions mesurées, **description** (texte alternatif) modifiable ; une image remplacée reste dans les
+  versions déjà validées ou publiées.
+- **Figures TikZ** : compilées en SVG par le service de compilation (aussi dans les fichiers inclus), affichées dans
+  l'aperçu, sur la page de l'élève et par le tuteur.
+- **Tuteur** : il montre les images et figures voisines des passages utilisés (ou dont la légende correspond à la
+  question). Le modèle n'en reçoit que la légende et la description et ne prétend pas voir l'image.
+
+**Stockage des fichiers.** Par défaut dans PostgreSQL (`STORAGE_BACKEND=db`). Pour un volume plus important, un stockage
+compatible S3 (Cloudflare R2, Supabase Storage, Backblaze B2…) : `pip install -e ".[s3]"`, puis `STORAGE_BACKEND=s3` et
+les variables `S3_*` de `backend/.env.example`. Les fichiers restent privés : l'API les sert après avoir vérifié les droits.
+Les fichiers déjà enregistrés en base restent lisibles (pas de migration automatique de l'un vers l'autre).
 
 ## Tuteur IA et documents pédagogiques (RAG)
 

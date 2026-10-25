@@ -4,6 +4,9 @@ import os
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ["SECRET_KEY"] = "test-secret-key-test-secret-key-0123456789"
 os.environ["ENVIRONMENT"] = "test"
+# Les tests ne dépendent pas du backend/.env local : pas de service de compilation, stockage en base.
+os.environ["COMPILER_URL"] = ""
+os.environ["STORAGE_BACKEND"] = "db"
 
 import itertools
 

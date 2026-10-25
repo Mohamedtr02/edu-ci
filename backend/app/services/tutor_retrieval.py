@@ -13,11 +13,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.constants import LEVELS
-from app.models import ClassMembership, Course, Lesson, LessonVersion, Publication, Subject, User
+from app.models import ClassMembership, Course, LatexBuild, Lesson, LessonAsset, LessonVersion, Publication, Subject, User
 from app.services.lessons import visible_version
 from app.services.retrieval import normalize, search
 
 MAX_LESSON_PASSAGES = 3
+MAX_ILLUSTRATIONS = 2
 MAX_PASSAGE_CHARS = 1200
 TITLE_THRESHOLD = 3.0
 # Blocs à privilégier selon le mode du tuteur.
@@ -62,6 +63,8 @@ class Retrieval:
     sources: list[TutorSource] = field(default_factory=list)
     strategy: str = "aucune"  # lecon_ouverte | titre | documents | aucune
     lesson_id: int | None = None
+    # Images et figures de la leçon montrées avec la réponse : le modèle n'en reçoit que la légende et la description.
+    illustrations: list[dict] = field(default_factory=list)
 
     @property
     def refs(self) -> list[str]:
@@ -177,6 +180,37 @@ def lesson_sources(c: _Candidate, terms: set[str], mode: str, subject: str) -> l
     ]
 
 
+def lesson_illustrations(db: Session, c: _Candidate, sources: list[TutorSource], terms: set[str]) -> list[dict]:
+    """Images et figures TikZ voisines des passages retenus, ou dont la légende / description correspond à la question."""
+    if c.version is None:
+        return []
+    chosen = {int(s.ref.split(":")[1]) for s in sources if s.ref.startswith(f"v{c.version.id}:")}
+    build = db.scalar(select(LatexBuild).where(LatexBuild.lesson_id == c.lesson.id, LatexBuild.source_hash == c.version.source_hash, LatexBuild.status == "ready"))
+    found = []
+    for j, b in enumerate(c.version.blocks):
+        if b["type"] not in ("image", "tikz"):
+            continue
+        description = ""
+        if b["type"] == "image":
+            asset_id = (c.version.assets or {}).get(b["path"])
+            if not asset_id:
+                continue
+            asset = db.get(LessonAsset, asset_id)
+            description = asset.description if asset else ""
+            url = f"/api/v1/lesson-assets/{asset_id}"
+        else:
+            if build is None or b["figure"] >= len(build.figures or []) or not build.figures[b["figure"]]:
+                continue  # figure TikZ pas encore compilée
+            url = f"/api/v1/builds/{build.id}/figures/{b['figure']}"
+        near = any(i - 1 <= j <= i + 2 for i in chosen)
+        matches = bool(set(normalize(f"{b.get('caption') or ''} {description}")) & terms)
+        if near or matches:
+            found.append({"type": b["type"], "url": url, "caption": b.get("caption") or "", "alt": description,
+                          "lesson_id": c.lesson.id, "lesson_title": c.lesson.title, "_score": 2 * matches + near})
+    found.sort(key=lambda x: -x["_score"])
+    return [{k: v for k, v in f.items() if k != "_score"} for f in found]
+
+
 def retrieve(db: Session, student: User, query: str, *, subject_id: int | None, lesson_id: int | None, mode: str) -> Retrieval:
     terms = set(normalize(query))
     phrase = " ".join(normalize(query))
@@ -193,6 +227,7 @@ def retrieve(db: Session, student: User, query: str, *, subject_id: int | None, 
             c = _Candidate(lesson, course, version, origin, None)
             result.sources = lesson_sources(c, terms, mode, subjects.get(course.subject_id, ""))
             result.strategy, result.lesson_id = "lecon_ouverte", lesson.id
+            result.illustrations = lesson_illustrations(db, c, result.sources, terms)
 
     # Étapes 2 et 3 : recherche par titre, puis blocs de la ou des leçons trouvées.
     if not result.sources and terms:
@@ -202,7 +237,9 @@ def retrieve(db: Session, student: User, query: str, *, subject_id: int | None, 
         if len(found) == 2 and ranked[0][0] - ranked[1][0] > 2:
             found = found[:1]  # une leçon nettement plus pertinente : on n'en ajoute pas une seconde
         for c in found:
-            result.sources += lesson_sources(c, terms, mode, subjects.get(c.course.subject_id, ""))[: 3 if len(found) == 1 else 2]
+            picked = lesson_sources(c, terms, mode, subjects.get(c.course.subject_id, ""))[: 3 if len(found) == 1 else 2]
+            result.sources += picked
+            result.illustrations += lesson_illustrations(db, c, picked, terms)
         if found:
             result.strategy, result.lesson_id = "titre", found[0].lesson.id
 
@@ -220,4 +257,5 @@ def retrieve(db: Session, student: User, query: str, *, subject_id: int | None, 
             ))
         if passages and result.strategy == "aucune":
             result.strategy = "documents"
+    result.illustrations = [{**ill, "label": f"Figure {chr(65 + i)}"} for i, ill in enumerate(result.illustrations[:MAX_ILLUSTRATIONS])]
     return result

@@ -90,7 +90,11 @@ class LessonAsset(Base):
     path: Mapped[str] = mapped_column(String(200))  # tel qu'écrit dans le LaTeX, ex. images/triangle.png
     mime: Mapped[str] = mapped_column(String(80))
     size: Mapped[int] = mapped_column(Integer)
-    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    description: Mapped[str] = mapped_column(Text, default="")  # texte alternatif, aussi lu par le tuteur
+    data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)  # stockage « db »
+    storage_key: Mapped[str | None] = mapped_column(String(300), nullable=True)  # stockage « s3 »
     active: Mapped[bool] = mapped_column(Boolean, default=True)  # False = remplacé ou retiré (gardé pour les anciennes versions)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models import Document, DocumentChunk
+from app.services import blob_storage
 from app.services.ai_config import get_ai_config
 from app.services.ai_providers import ProviderError, embed
 
@@ -32,9 +33,9 @@ def storage_path(doc: Document) -> Path:
 
 
 def file_bytes(doc: Document) -> bytes:
-    if doc.data is not None:
-        return doc.data
-    return storage_path(doc).read_bytes()
+    if doc.storage_key or doc.data is not None:
+        return blob_storage.load(doc)
+    return storage_path(doc).read_bytes()  # documents déposés avant le stockage en base
 
 
 def extract_pages(data: bytes, ext: str) -> list[tuple[int | None, str]]:

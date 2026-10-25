@@ -63,8 +63,9 @@ def status(student: User = Depends(require_roles("student")), db: Session = Depe
     }
 
 
-def _cache_key(mode: str, message: str, subject_id: int | None, refs: list[str], exercise: Exercise | None, attempted: bool, tutor) -> str:
-    parts = [mode, " ".join(normalize(message)), str(subject_id or ""), ",".join(refs),
+def _cache_key(mode: str, message: str, subject_id: int | None, refs: list[str], exercise: Exercise | None, attempted: bool, tutor,
+               illustration_keys: list[str] = ()) -> str:
+    parts = [mode, " ".join(normalize(message)), str(subject_id or ""), ",".join(refs), ",".join(illustration_keys),
              f"e{exercise.id}:{int(attempted)}" if exercise else "", tutor.name, tutor.model]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
@@ -131,7 +132,7 @@ def chat(data: ChatIn, student: User = Depends(require_roles("student")), db: Se
     )
     req = TutorRequest(
         history=history, message=data.message, lesson=lesson, exercise=exercise, exercise_attempted=attempted,
-        level=student.level, passages=found.sources, mode=mode,
+        level=student.level, passages=found.sources, mode=mode, illustrations=found.illustrations,
     )
     tutor = get_tutor(cfg, budget_exceeded=ai_costs.budget_exceeded(db, cfg))
     sources = [p.public() for p in found.sources] or None
@@ -140,7 +141,7 @@ def chat(data: ChatIn, student: User = Depends(require_roles("student")), db: Se
     cache = None
     key = None
     if not history and tutor.name != "local":
-        key = _cache_key(mode, data.message, subject_id, found.refs, exercise, attempted, tutor)
+        key = _cache_key(mode, data.message, subject_id, found.refs, exercise, attempted, tutor, [i["url"] for i in found.illustrations])
         cache = db.get(AIResponseCache, key)
     if cache is not None:
         text, provider_name, general = cache.reply, cache.provider, cache.general
@@ -156,7 +157,8 @@ def chat(data: ChatIn, student: User = Depends(require_roles("student")), db: Se
             if key is not None:
                 db.merge(AIResponseCache(key=key, reply=str(text), sources=sources, general=general, provider=provider_name, model=tutor.model, hits=0))
     db.add(AIMessage(conversation_id=conv.id, role="user", content=data.message))
-    db.add(AIMessage(conversation_id=conv.id, role="assistant", content=str(text), sources=sources, provider=provider_name, general=general))
+    db.add(AIMessage(conversation_id=conv.id, role="assistant", content=str(text), sources=sources, provider=provider_name, general=general,
+                     illustrations=found.illustrations or None))
     db.commit()
     return {
         "conversation_id": conv.id,
@@ -164,6 +166,7 @@ def chat(data: ChatIn, student: User = Depends(require_roles("student")), db: Se
         "provider": provider_name,
         "sources": sources or [],
         "general": general,
+        "illustrations": found.illustrations,
         "strategy": found.strategy,
         "cached": cache is not None,
         "remaining": max(0, cfg.daily_limit - used - 1),
@@ -189,6 +192,6 @@ def conversation(conversation_id: int, student: User = Depends(require_roles("st
         "exercise_id": conv.exercise_id,
         "subject_id": conv.subject_id,
         "messages": [
-            {"role": m.role, "content": m.content, "sources": m.sources or [], "general": m.general, "created_at": m.created_at.isoformat()} for m in msgs
+            {"role": m.role, "content": m.content, "sources": m.sources or [], "general": m.general, "illustrations": m.illustrations or [], "created_at": m.created_at.isoformat()} for m in msgs
         ],
     }

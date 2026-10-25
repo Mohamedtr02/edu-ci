@@ -75,9 +75,11 @@ def draft_source(db: Session, lesson: Lesson) -> str:
 
 
 def create_version(db: Session, lesson: Lesson, user: User, note: str = "") -> LessonVersion:
+    from app.services.lesson_files import text_includes  # import local : évite une dépendance circulaire
+
     src = draft_source(db, lesson)
     assets = active_assets(db, lesson.id)
-    parsed = parse_lesson(src, set(assets))
+    parsed = parse_lesson(src, set(assets), text_includes(db, lesson.id))
     errors = [w for w in parsed.warnings if w["level"] == "error"]
     if errors:
         detail = "; ".join(f"ligne {w['line']} : {w['message']}" for w in errors[:5])
@@ -86,7 +88,11 @@ def create_version(db: Session, lesson: Lesson, user: User, note: str = "") -> L
     last = db.scalar(select(LessonVersion).where(LessonVersion.lesson_id == lesson.id).order_by(LessonVersion.number.desc()).limit(1))
     if last and last.source_hash == digest:
         return last  # rien n'a changé depuis la dernière version
-    used = {p: a for p, a in assets.items() if p in parsed.images or any(b.get("path") == p for b in parsed.blocks)}
+    # Fichiers figés avec la version : images utilisées, fichiers inclus, packages (.sty) et bibliographies.
+    used = {
+        p: a for p, a in assets.items()
+        if p in parsed.images or p in parsed.includes or p.endswith((".sty", ".bib")) or any(b.get("path") == p for b in parsed.blocks)
+    }
     version = LessonVersion(
         lesson_id=lesson.id,
         number=(last.number + 1) if last else 1,

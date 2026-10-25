@@ -10,6 +10,8 @@ export interface LatexEditorHandle {
   insert: (snippet: string) => void;
   gotoLine: (line: number) => void;
   focus: () => void;
+  /** Remplace tout le contenu (après un import). */
+  setValue: (text: string) => void;
 }
 
 // Complétion des commandes de la classe educi et des plus courantes.
@@ -89,6 +91,11 @@ const LatexEditor = forwardRef<LatexEditorHandle, { value: string; onChange: (v:
       },
       focus() {
         view.current?.focus();
+      },
+      setValue(text: string) {
+        const v = view.current;
+        if (!v) return;
+        v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } });
       },
     }));
 

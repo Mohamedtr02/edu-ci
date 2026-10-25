@@ -14,6 +14,7 @@ from app.core.constants import LEVELS, OFFICIAL_EXAMS
 from app.core.deps import require_roles
 from app.db.session import get_db
 from app.models import Document, DocumentChunk, Subject, User
+from app.services import blob_storage
 from app.services.documents import ALLOWED, DOC_KINDS, KIND_LABELS, file_bytes, process_document, reembed_all, storage_path
 from app.services.retrieval import search
 
@@ -137,8 +138,9 @@ async def upload_document(
     storage_name = f"{uuid.uuid4().hex}{ext}"
     doc = Document(
         title=title.strip(), kind=kind, subject_id=subject_id, level=level, exam=exam, year=year, description=description.strip(),
-        filename=Path(file.filename).name[:255], storage_name=storage_name, mime=ALLOWED[ext], size=size, data=bytes(buffer), uploaded_by=admin.id,
+        filename=Path(file.filename).name[:255], storage_name=storage_name, mime=ALLOWED[ext], size=size, uploaded_by=admin.id,
     )
+    blob_storage.save(doc, bytes(buffer), ALLOWED[ext], "documents")
     db.add(doc)
     db.flush()
     _link(db, doc, related_id)
@@ -183,6 +185,7 @@ def delete_document(document_id: int, _: User = Depends(admin_only), db: Session
     if doc is None:
         raise HTTPException(status_code=404, detail="Document introuvable.")
     path = storage_path(doc)
+    blob_storage.delete(doc)
     _link(db, doc, None)
     db.delete(doc)
     db.commit()
