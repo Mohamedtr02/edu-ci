@@ -73,11 +73,14 @@ export default function LibraryPage() {
                     {c.subject_name} · {c.level_label}{c.series.length ? ` (${c.series.join(", ")})` : ""} · {c.library ? "Bibliothèque Edu-CI" : "Chapitre personnel"}
                   </div>
                 </div>
-                {(admin || c.mine || c.subject_id === user.subject_id) && <button className="btn sm" onClick={() => setNewLesson(c)}>+ Leçon</button>}
+                <div className="row">
+                  {(admin || c.mine || c.subject_id === user.subject_id) && <button className="btn sm" onClick={() => setNewLesson(c)}>+ Leçon</button>}
+                  {admin && <button className="btn sm danger" disabled={busy} onClick={() => run(async () => { if (await removeChapter(c)) setNotice(`Chapitre « ${c.title} » supprimé.`); await lib.reload(); })}>Supprimer le chapitre</button>}
+                </div>
               </div>
-              {c.lessons.length === 0 ? <p className="muted small">Aucune leçon.</p> : (
+              {c.lessons.filter((l) => l.status !== "archived").length === 0 ? <p className="muted small">Aucune leçon.</p> : (
                 <ul className="list">
-                  {c.lessons.map((l) => (
+                  {c.lessons.filter((l) => l.status !== "archived").map((l) => (
                     <li key={l.id} className="row between">
                       <div>
                         <strong>{l.title}</strong>{" "}
@@ -95,11 +98,28 @@ export default function LibraryPage() {
                         {!admin && c.subject_id === user.subject_id && ((l.library && l.latex && l.status === "validated") || l.mine) && (
                           <button className="btn sm accent" onClick={() => setPublish({ lesson: l, chapter: c })}>Publier</button>
                         )}
-                        {l.editable && <button className="btn sm danger" disabled={busy} onClick={() => window.confirm(`Archiver « ${l.title} » ? Elle ne sera plus proposée (les publications existantes restent).`) && run(async () => { await api(`/lessons/${l.id}/archive`, { method: "POST" }); await lib.reload(); })}>Archiver</button>}
+                        {l.editable && <button className="btn sm" disabled={busy} onClick={() => window.confirm(`Archiver « ${l.title} » ? Elle ne sera plus proposée (les publications existantes et les résultats des élèves restent). Tu pourras la restaurer.`) && run(async () => { await api(`/lessons/${l.id}/archive`, { method: "POST" }); await lib.reload(); })}>Archiver</button>}
+                        {admin && <button className="btn sm danger" disabled={busy} onClick={() => run(async () => { if (await removeLesson(l)) setNotice(`« ${l.title} » supprimée.`); await lib.reload(); })}>Supprimer</button>}
                       </div>
                     </li>
                   ))}
                 </ul>
+              )}
+              {c.lessons.some((l) => l.status === "archived") && (
+                <details className="mt">
+                  <summary className="small muted">Leçons archivées ({c.lessons.filter((l) => l.status === "archived").length})</summary>
+                  <ul className="list">
+                    {c.lessons.filter((l) => l.status === "archived").map((l) => (
+                      <li key={l.id} className="row between">
+                        <span className="muted">{l.title} <Badge>Archivée</Badge></span>
+                        <div className="row">
+                          <button className="btn sm" disabled={busy} onClick={() => run(async () => { await api(`/lessons/${l.id}/restore`, { method: "POST" }); setNotice(`« ${l.title} » restaurée.`); await lib.reload(); })}>Restaurer</button>
+                          {admin && <button className="btn sm danger" disabled={busy} onClick={() => run(async () => { if (await removeLesson(l)) setNotice(`« ${l.title} » supprimée.`); await lib.reload(); })}>Supprimer</button>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               )}
             </section>
           ))}
@@ -110,6 +130,38 @@ export default function LibraryPage() {
       {publish && <PublishModal lesson={publish.lesson} chapter={publish.chapter} onClose={() => setPublish(null)} onDone={(m) => { setPublish(null); setNotice(m); lib.reload(); }} />}
     </>
   );
+}
+
+type Usage = { deletable: boolean; blocking: string[]; versions: number; exercises: number; files: number; copies: number };
+
+/** Suppression définitive (administrateur) : refusée si la leçon a déjà servi aux élèves, qui peut alors être archivée. */
+async function removeLesson(l: LessonRow): Promise<boolean> {
+  const u = await api<Usage>(`/lessons/${l.id}/usage`);
+  if (!u.deletable) {
+    const why = `« ${l.title} » ne peut pas être supprimée : ${u.blocking.join(", ")}.`;
+    if (l.status === "archived") {
+      window.alert(`${why}\n\nElle reste archivée : invisible pour les élèves, résultats conservés.`);
+    } else if (window.confirm(`${why}\n\nL'archiver à la place ? Elle disparaît de la bibliothèque et des recherches ; les résultats des élèves sont conservés.`)) {
+      await api(`/lessons/${l.id}/archive`, { method: "POST" });
+    }
+    return false;
+  }
+  const details = [`${u.versions} version(s)`, `${u.exercises} exercice(s)`, `${u.files} fichier(s)`].join(", ");
+  const copies = u.copies ? `\nLes ${u.copies} copie(s) faites par des enseignants sont conservées.` : "";
+  if (!window.confirm(`Supprimer définitivement « ${l.title} » ?\n\nSeront effacés : ${details}.${copies}\n\nCette action est irréversible.`)) return false;
+  await api(`/lessons/${l.id}`, { method: "DELETE" });
+  return true;
+}
+
+async function removeChapter(c: Chapter): Promise<boolean> {
+  const u = await api<{ lessons: number; deletable: boolean; blocked: { title: string; blocking: string[] }[] }>(`/chapters/${c.id}/usage`);
+  if (!u.deletable) {
+    window.alert(`Le chapitre « ${c.title} » ne peut pas être supprimé : ${u.blocked.map((b) => `« ${b.title} » (${b.blocking.join(", ")})`).join(" ; ")}.\n\nLes résultats des élèves et le travail des enseignants sont conservés. Tu peux archiver les leçons concernées pour les retirer des élèves.`);
+    return false;
+  }
+  if (!window.confirm(`Supprimer définitivement le chapitre « ${c.title} »${u.lessons ? ` et ses ${u.lessons} leçon(s)` : ""} ?\n\nCette action est irréversible.`)) return false;
+  await api(`/chapters/${c.id}`, { method: "DELETE" });
+  return true;
 }
 
 function ChapterModal({ levels, subjects, fixedSubject, onClose, onDone }: { levels: (Level & { series: string[] })[]; subjects: Subject[]; fixedSubject: number | null; onClose: () => void; onDone: () => void }) {

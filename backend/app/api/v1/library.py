@@ -29,6 +29,7 @@ from app.services.access import teacher_class_ids, teacher_subject_in_class
 from app.services import blob_storage
 from app.services.figure_preview import request_figures, run_figures
 from app.services.latex_build import build_out, compiler_enabled, figure_preamble, request_build, run_build
+from app.services.lesson_deletion import blocked_message, chapter_usage, delete_chapter, delete_lesson, lesson_usage
 from app.services.lesson_files import copy_asset, is_text, read_project, store_asset, text_includes
 from app.services.latex_lesson import iter_blocks, parse_lesson, public_blocks, source_hash, template
 from app.services.lessons import (
@@ -108,10 +109,12 @@ def library(
     subjects = {s.id: s.name for s in db.scalars(select(Subject))}
     out = []
     for c in chapters:
-        lq = select(Lesson).where(Lesson.course_id == c.id, Lesson.status != "archived").order_by(Lesson.position, Lesson.id)
+        lq = select(Lesson).where(Lesson.course_id == c.id).order_by(Lesson.position, Lesson.id)
         lessons = [l for l in db.scalars(lq) if l.owner_id is None or l.owner_id == user.id or user.role == "admin"]
         if user.role == "teacher":  # brouillons de la bibliothèque invisibles pour les enseignants
             lessons = [l for l in lessons if l.owner_id == user.id or l.status == "validated"]
+        # Leçons archivées : montrées seulement à qui peut les modifier (pour les restaurer ou les supprimer).
+        lessons = [l for l in lessons if l.status != "archived" or can_edit(user, l)]
         out.append({
             "id": c.id, "title": c.title, "description": c.description, "subject_id": c.subject_id,
             "subject_name": subjects.get(c.subject_id, ""), "level": c.level, "series": c.series or [],
@@ -454,6 +457,58 @@ def archive(lesson_id: int, user: User = Depends(staff), db: Session = Depends(g
     lesson.status = "archived"
     db.commit()
     return {"id": lesson.id, "status": lesson.status}
+
+
+@router.post("/lessons/{lesson_id}/restore")
+def restore(lesson_id: int, user: User = Depends(staff), db: Session = Depends(get_db)):
+    """Sort une leçon des archives : validée si elle a une version courante, sinon brouillon."""
+    lesson = require_edit(user, db.get(Lesson, lesson_id))
+    if lesson.status == "archived":
+        lesson.status = "validated" if lesson.current_version_id else "draft"
+        db.commit()
+    return {"id": lesson.id, "status": lesson.status}
+
+
+@router.get("/lessons/{lesson_id}/usage")
+def usage(lesson_id: int, admin: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    """Ce que la suppression effacerait, et ce qui l'empêche (réponses d'élèves, évaluations, publications)."""
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="Leçon introuvable.")
+    return lesson_usage(db, lesson)
+
+
+@router.delete("/lessons/{lesson_id}", status_code=204)
+def delete_lesson_route(lesson_id: int, admin: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="Leçon introuvable.")
+    u = lesson_usage(db, lesson)
+    if not u["deletable"]:
+        raise HTTPException(status_code=409, detail=blocked_message(lesson.title, u["blocking"]))
+    delete_lesson(db, lesson)
+    db.commit()
+
+
+@router.get("/chapters/{chapter_id}/usage")
+def chapter_usage_route(chapter_id: int, admin: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    chapter = db.get(Course, chapter_id)
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="Chapitre introuvable.")
+    return chapter_usage(db, chapter)
+
+
+@router.delete("/chapters/{chapter_id}", status_code=204)
+def delete_chapter_route(chapter_id: int, admin: User = Depends(require_roles("admin")), db: Session = Depends(get_db)):
+    chapter = db.get(Course, chapter_id)
+    if chapter is None:
+        raise HTTPException(status_code=404, detail="Chapitre introuvable.")
+    u = chapter_usage(db, chapter)
+    if not u["deletable"]:
+        names = " ; ".join(f"« {b['title']} » ({', '.join(b['blocking'])})" for b in u["blocked"])
+        raise HTTPException(status_code=409, detail=f"Chapitre non supprimable : {names}. Les résultats des élèves et le travail des enseignants sont conservés ; tu peux archiver les leçons concernées pour les retirer des élèves.")
+    delete_chapter(db, chapter)
+    db.commit()
 
 
 @router.post("/lessons/{lesson_id}/copy", status_code=201)
