@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 import { AuthProvider } from "@/lib/auth";
 import { ChildProvider } from "@/lib/child";

@@ -1,0 +1,15 @@
+% Compilé une fois à la construction de l'image : met en cache les packages LaTeX courants.
+\documentclass{educi}
+\usepackage{multicol,siunitx,booktabs,pgfplots,mathrsfs,cancel,tabularx,wrapfig,float,caption,subcaption,fancyhdr,lastpage,stmaryrd,esvect,tkz-tab}
+\pgfplotsset{compat=1.18}
+\matiere{Mathématiques}\niveau{3e}\chapitre{Préchauffage}\lecon{Préchauffage}
+\begin{document}
+\section{Test}
+\begin{definition}[Titre] $\frac{a}{b}$, $\sqrt{x}$, $\vec{u}$, \SI{3}{\metre}. \end{definition}
+\begin{propriete} x \end{propriete}\begin{theoreme} x \end{theoreme}\begin{methode} x \end{methode}
+\begin{exemple} x \end{exemple}\begin{remarque} x \end{remarque}
+\begin{tikzpicture}\draw[->] (0,0) -- (1,1); \end{tikzpicture}
+\begin{tikzpicture}\begin{axis}\addplot {x^2};\end{axis}\end{tikzpicture}
+\begin{qcm}{Q} \bonne{a} \mauvaise{b} \end{qcm}
+\numerique{Q}{4}{0}
+\end{document}

@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     # À définir sur un hébergement public : sinon le mot de passe documenté (Demo12345!) serait utilisé.
     seed_password: str | None = None
 
+    # Service de compilation LaTeX (services/latex-compiler). Sans URL, la compilation PDF est désactivée
+    # mais l'éditeur, l'aperçu instantané et la publication fonctionnent.
+    compiler_url: str | None = None
+    compiler_token: str | None = None
+
     @field_validator("database_url")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:

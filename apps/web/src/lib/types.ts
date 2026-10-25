@@ -6,6 +6,7 @@ export interface User {
   full_name: string;
   role: Role;
   level: string | null;
+  serie: string | null;
   subject_id: number | null;
 }
 
@@ -120,6 +121,7 @@ export interface SchoolClass {
   name: string;
   level: string;
   level_label: string;
+  serie?: string | null;
   teacher_name: string;
   owner_id: number;
   teachers: ClassTeacher[];

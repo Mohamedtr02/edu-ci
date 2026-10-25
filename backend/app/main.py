@@ -14,6 +14,7 @@ from app.api.v1 import (
     classes,
     dashboard,
     documents,
+    library,
     links,
     mock_exams,
     notifications,
@@ -21,7 +22,7 @@ from app.api.v1 import (
     planning,
 )
 from app.core.config import settings
-from app.core.constants import LEVELS, OFFICIAL_EXAMS
+from app.core.constants import LEVELS, OFFICIAL_EXAMS, SERIES
 from app.db.session import check_database, get_db
 from app.models import Subject
 
@@ -62,10 +63,14 @@ def database_health():
 def meta(db: Session = Depends(get_db)):
     # Public : utilisé par le formulaire d'inscription (niveau de l'élève, matière de l'enseignant).
     subjects = [{"id": s.id, "code": s.code, "name": s.name} for s in db.scalars(select(Subject).order_by(Subject.name))]
-    return {"levels": [{"code": k, "label": v} for k, v in LEVELS.items()], "exams": list(OFFICIAL_EXAMS), "subjects": subjects}
+    return {
+        "levels": [{"code": k, "label": v, "series": list(SERIES.get(k, ()))} for k, v in LEVELS.items()],
+        "exams": list(OFFICIAL_EXAMS),
+        "subjects": subjects,
+    }
 
 
-for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents):
+for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents, library):
     api.include_router(module.router)
 
 app.include_router(api)

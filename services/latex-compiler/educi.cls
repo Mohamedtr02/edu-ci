@@ -1,0 +1,63 @@
+% Classe Edu-CI : une leçon par fichier.
+% Les métadonnées et environnements ci-dessous sont aussi lus par la plateforme
+% (recherche par titre, blocs envoyés au tuteur, questions corrigées automatiquement) :
+% voir backend/app/services/latex_lesson.py. Garder les deux en accord.
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesClass{educi}[2026/10/25 Edu-CI lecon]
+\LoadClass[11pt,a4paper]{article}
+
+\RequirePackage[french]{babel}
+\RequirePackage{amsmath,amssymb}
+\RequirePackage{graphicx}
+\RequirePackage{tikz}
+\usetikzlibrary{calc,arrows.meta,positioning,patterns,angles,quotes,intersections}
+\RequirePackage{xcolor}
+\RequirePackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+\RequirePackage[margin=2cm]{geometry}
+\RequirePackage{enumitem}
+\RequirePackage{array}
+% Pas de hyperref : il impose une deuxième passe de compilation (environ 40 % de temps en plus).
+
+% --- Métadonnées ---
+\newcommand{\matiere}[1]{\def\@matiere{#1}}
+\newcommand{\niveau}[1]{\def\@niveau{#1}}
+\newcommand{\serie}[1]{\def\@serie{#1}}
+\newcommand{\chapitre}[1]{\def\@chapitre{#1}}
+\newcommand{\lecon}[1]{\def\@lecon{#1}}
+\newcommand{\titresalternatifs}[1]{}
+\newcommand{\motscles}[1]{}
+\newcommand{\source}[1]{}
+\matiere{}\niveau{}\serie{}\chapitre{}\lecon{}
+
+\definecolor{educivert}{HTML}{0B6B3A}
+\definecolor{educiorange}{HTML}{E8730C}
+
+\AtBeginDocument{%
+  \begin{center}
+    {\small\color{educivert}\textsc{\@matiere\ -- \@niveau\ifx\@serie\@empty\else\ \@serie\fi\ifx\@chapitre\@empty\else\ -- \@chapitre\fi}}\\[4pt]
+    {\LARGE\bfseries \@lecon}
+  \end{center}
+  \vspace{6pt}}
+
+% --- Blocs pédagogiques ---
+\newtcolorbox{definition}[1][]{breakable,colback=educivert!6,colframe=educivert,title={Définition\ifx\relax#1\relax\else\ -- #1\fi}}
+\newtcolorbox{propriete}[1][]{breakable,colback=blue!4,colframe=blue!50!black,title={Propriété\ifx\relax#1\relax\else\ -- #1\fi}}
+\newtcolorbox{theoreme}[1][]{breakable,colback=blue!4,colframe=blue!50!black,title={Théorème\ifx\relax#1\relax\else\ -- #1\fi}}
+\newtcolorbox{methode}[1][]{breakable,colback=educiorange!6,colframe=educiorange,title={Méthode\ifx\relax#1\relax\else\ -- #1\fi}}
+\newtcolorbox{exemple}[1][]{breakable,colback=gray!5,colframe=gray!60,title={Exemple\ifx\relax#1\relax\else\ -- #1\fi}}
+\newtcolorbox{remarque}[1][]{breakable,colback=white,colframe=gray!40,title={Remarque\ifx\relax#1\relax\else\ -- #1\fi}}
+
+% --- Questions corrigées automatiquement par la plateforme ---
+% Dans le PDF : énoncé et choix, sans marquer la bonne réponse ; indices et corrections restent sur la plateforme.
+\newcounter{educiq}
+\newcommand{\bonne}[1]{\item #1}
+\newcommand{\mauvaise}[1]{\item #1}
+\newcommand{\indice}[1]{}
+\newcommand{\correction}[1]{}
+\newenvironment{qcm}[1]{%
+  \stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1
+  \begin{enumerate}[label=\Alph*.,itemsep=1pt]}{\end{enumerate}}
+\newcommand{\numerique}[3]{% énoncé, réponse, tolérance
+  \stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1\par
+  \noindent Réponse : \rule{3cm}{0.4pt}\par}

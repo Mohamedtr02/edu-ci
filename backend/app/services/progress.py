@@ -36,7 +36,7 @@ def student_progress(db: Session, student: User) -> dict:
 
     q = select(Subject.id, Subject.name, func.count(Exercise.id)).join(Course, Course.subject_id == Subject.id).join(
         Exercise, Exercise.course_id == Course.id
-    ).where(Course.published.is_(True))
+    ).where(Course.published.is_(True), Exercise.archived.is_(False))
     if student.level:
         q = q.where(Course.level == student.level)
     q = q.group_by(Subject.id, Subject.name).order_by(Subject.name)

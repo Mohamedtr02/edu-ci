@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.constants import LEVELS
+from app.core.constants import LEVELS, SERIES, level_label
 from app.core.deps import get_current_user, require_roles
 from app.core.time import utcnow
 from app.db.session import get_db
@@ -33,6 +33,7 @@ CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # sans caractères ambigus
 class ClassIn(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     level: str
+    serie: str | None = None
 
 
 class JoinIn(BaseModel):
@@ -64,7 +65,8 @@ def _class_out(db: Session, c: SchoolClass, *, user: User | None = None, staff: 
         "id": c.id,
         "name": c.name,
         "level": c.level,
-        "level_label": LEVELS.get(c.level, c.level),
+        "serie": c.serie,
+        "level_label": level_label(c.level, c.serie),
         "teacher_name": owner.full_name if owner else "",  # professeur principal
         "owner_id": c.teacher_id,
         "teachers": _teachers(db, c.id),
@@ -98,7 +100,11 @@ def create_class(data: ClassIn, teacher: User = Depends(require_roles("teacher")
         raise HTTPException(status_code=422, detail="Niveau inconnu.")
     if not teacher.subject_id:
         raise HTTPException(status_code=422, detail="Renseigne d'abord la matière que tu enseignes dans ton profil.")
-    c = SchoolClass(name=data.name.strip(), level=data.level, teacher_id=teacher.id, join_code=_new_code(db))
+    allowed = SERIES.get(data.level)
+    if allowed and data.serie not in allowed:
+        raise HTTPException(status_code=422, detail=f"Choisis la série de la classe : {', '.join(allowed)}.")
+    serie = data.serie if allowed else None
+    c = SchoolClass(name=data.name.strip(), level=data.level, serie=serie, teacher_id=teacher.id, join_code=_new_code(db))
     db.add(c)
     db.flush()
     c.teacher_code = _new_code(db)

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
@@ -16,11 +16,16 @@ class Subject(Base):
 
 
 class Course(Base):
+    """Chapitre : regroupe les leçons d'une matière pour un niveau (et des séries au lycée)."""
+
     __tablename__ = "courses"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"), index=True)
     level: Mapped[str] = mapped_column(String(10), index=True)
+    # Séries concernées au lycée (None = toutes les séries du niveau)
+    series: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
     title: Mapped[str] = mapped_column(String(160))
     description: Mapped[str] = mapped_column(Text, default="")
     version: Mapped[int] = mapped_column(Integer, default=1)
@@ -37,8 +42,90 @@ class Lesson(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
     title: Mapped[str] = mapped_column(String(160))
-    content: Mapped[str] = mapped_column(Text)  # texte avec paragraphes séparés par des lignes vides
+    # Texte brut : leçons d'avant LaTeX, et texte de recherche de la version courante.
+    content: Mapped[str] = mapped_column(Text)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # --- Leçons LaTeX (classe educi) ---
+    # owner_id None = bibliothèque Edu-CI ; sinon copie ou création personnelle d'un enseignant.
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    origin_lesson_id: Mapped[int | None] = mapped_column(ForeignKey("lessons.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="validated")  # draft | validated | archived
+    draft_latex: Mapped[str | None] = mapped_column(Text, nullable=True)  # brouillon en cours (enregistré automatiquement)
+    current_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("lesson_versions.id", ondelete="SET NULL", use_alter=True), nullable=True
+    )
+    alt_titles: Mapped[list] = mapped_column(JSON, default=list)
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    source: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class LessonVersion(Base):
+    """Version figée d'une leçon LaTeX : ce qui est validé ou publié ne change plus."""
+
+    __tablename__ = "lesson_versions"
+    __table_args__ = (UniqueConstraint("lesson_id", "number"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    source_latex: Mapped[str] = mapped_column(Text)
+    source_hash: Mapped[str] = mapped_column(String(64), index=True)
+    blocks: Mapped[list] = mapped_column(JSON)  # blocs lus par la plateforme (voir services/latex_lesson.py)
+    meta: Mapped[dict] = mapped_column(JSON)
+    assets: Mapped[dict] = mapped_column(JSON, default=dict)  # chemin LaTeX -> id du fichier, figé
+    search_text: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LessonAsset(Base):
+    """Fichier d'une leçon (image utilisée par \\includegraphics). Jamais modifié : un remplacement crée une ligne."""
+
+    __tablename__ = "lesson_assets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
+    path: Mapped[str] = mapped_column(String(200))  # tel qu'écrit dans le LaTeX, ex. images/triangle.png
+    mime: Mapped[str] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)  # False = remplacé ou retiré (gardé pour les anciennes versions)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LatexBuild(Base):
+    """Compilation PDF d'un source LaTeX (dédupliquée par empreinte du source et des fichiers)."""
+
+    __tablename__ = "latex_builds"
+    __table_args__ = (UniqueConstraint("lesson_id", "source_hash"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
+    source_hash: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | ready | error
+    errors: Mapped[list] = mapped_column(JSON, default=list)  # [{line, message}]
+    log: Mapped[str] = mapped_column(Text, default="")
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True, deferred=True)
+    figures: Mapped[list] = mapped_column(JSON, default=list)  # SVG des figures TikZ, dans l'ordre (None si échec)
+    seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Publication(Base):
+    """Leçon publiée par un enseignant à une classe, dans une version précise."""
+
+    __tablename__ = "publications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("teacher_classes.id", ondelete="CASCADE"), index=True)
+    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("lesson_versions.id", ondelete="CASCADE"))
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    published_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Exercise(Base):
@@ -53,6 +140,9 @@ class Exercise(Base):
     explanation: Mapped[str] = mapped_column(Text, default="")
     hints: Mapped[list] = mapped_column(JSON, default=list)
     difficulty: Mapped[int] = mapped_column(Integer, default=1)  # 1 à 3
+    # QCM issu d'une leçon LaTeX : position dans la leçon (q1, q2…). Retiré d'une version = archivé, jamais supprimé.
+    latex_key: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Attempt(Base):

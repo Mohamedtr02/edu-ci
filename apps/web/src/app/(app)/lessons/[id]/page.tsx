@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import LessonBlocks from "@/components/LessonBlocks";
 import TutorChat from "@/components/TutorChat";
 import { Badge, ErrorBox, Loading, PageHead } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -35,16 +36,27 @@ export default function LessonPage() {
       <PageHead
         title={data.title}
         subtitle={data.course.title}
-        actions={!data.course.validated ? <Badge kind="warn">Contenu non validé par un enseignant</Badge> : <Badge kind="ok">Validé</Badge>}
+        actions={
+          <>
+            {data.format === "latex" && data.build?.status === "ready" && <a className="btn sm" href={`/api/v1/builds/${data.build.id}/pdf`} target="_blank" rel="noreferrer">PDF</a>}
+            {!data.course.validated ? <Badge kind="warn">Contenu non validé par un enseignant</Badge> : <Badge kind="ok">Validé</Badge>}
+          </>
+        }
       />
-      <article className="card lesson">
-        {data.content.split(/\n\s*\n/).map((para: string, i: number) => (
-          <p key={i} style={{ whiteSpace: "pre-wrap" }}>{para}</p>
-        ))}
-      </article>
+      {data.format === "latex" ? (
+        <article className="card">
+          <LessonBlocks blocks={data.blocks} macros={data.meta?.macros} build={data.build?.status === "ready" ? data.build : null} interactive={student} lessonId={data.id} />
+        </article>
+      ) : (
+        <article className="card lesson">
+          {data.content.split(/\n\s*\n/).map((para: string, i: number) => (
+            <p key={i} style={{ whiteSpace: "pre-wrap" }}>{para}</p>
+          ))}
+        </article>
+      )}
       <div className="row between mt">
         {data.prev_lesson_id ? <Link className="btn" href={`/lessons/${data.prev_lesson_id}`}>← Précédente</Link> : <span />}
-        <Link href={`/courses/${data.course.id}`}>Sommaire du cours</Link>
+        <Link href={data.prev_lesson_id || data.next_lesson_id ? `/courses/${data.course.id}` : "/courses"}>{data.prev_lesson_id || data.next_lesson_id ? "Sommaire du cours" : "Tous les cours"}</Link>
         {data.next_lesson_id ? <Link className="btn" href={`/lessons/${data.next_lesson_id}`}>Suivante →</Link> : <span />}
       </div>
 
@@ -58,9 +70,9 @@ export default function LessonPage() {
         </section>
       )}
 
-      <h2 className="mt">Exercices</h2>
+      {(data.format !== "latex" || data.exercises.length > 0) && <h2 className="mt">Exercices</h2>}
       <ErrorBox message={actErr} />
-      {data.exercises.length === 0 && <p className="muted">Pas d&apos;exercice pour cette leçon.</p>}
+      {data.format !== "latex" && data.exercises.length === 0 && <p className="muted">Pas d&apos;exercice pour cette leçon.</p>}
       <div className="stack">
         {data.exercises.map((ex: any, n: number) => {
           const res = results[ex.id];

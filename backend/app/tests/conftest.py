@@ -88,14 +88,20 @@ def subject_id_for(code: str) -> int:
 
 @pytest.fixture
 def make_user(client):
-    def factory(role: str, level: str | None = None, name: str | None = None, subject: str = "maths") -> Actor:
+    def factory(role: str, level: str | None = None, name: str | None = None, subject: str = "maths", serie: str | None = None) -> Actor:
+        from app.core.constants import SERIES
+
         n = next(_counter)
+        level = level if level is not None else ("3e" if role == "student" else None)
+        if role == "student" and serie is None and level in SERIES:
+            serie = SERIES[level][-1]  # lycée : une série est obligatoire
         payload = {
             "email": f"{role}{n}@example.com",
             "password": "motdepasse-solide-1",
             "full_name": name or f"{role.title()} {n}",
             "role": role,
-            "level": level if level is not None else ("3e" if role == "student" else None),
+            "level": level,
+            "serie": serie,
             "subject_id": subject_id_for(subject) if role == "teacher" else None,
         }
         r = client.post("/api/v1/auth/register", json=payload)

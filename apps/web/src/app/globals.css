@@ -195,3 +195,40 @@ th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-s
 .spinner { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--primary); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } .sidebar { transition: none; } }
+
+/* Leçons LaTeX (classe educi) : mêmes couleurs que le PDF */
+.lx { display: flex; flex-direction: column; gap: 0.75rem; line-height: 1.6; }
+.lx-h { margin: 0.6rem 0 0; }
+.lx-p { margin: 0 0 0.5rem; }
+.lx-par > .lx-p:last-child { margin-bottom: 0; }
+.lx-bloc { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 0.7rem 0.9rem; background: var(--surface); }
+.lx-bloc-title { font-weight: 800; margin-bottom: 0.3rem; }
+.lx-definition { border-left-color: #0b6b3a; background: color-mix(in srgb, #0b6b3a 6%, var(--surface)); }
+.lx-propriete, .lx-theoreme { border-left-color: #2b4f9e; background: color-mix(in srgb, #2b4f9e 5%, var(--surface)); }
+.lx-methode { border-left-color: #e8730c; background: color-mix(in srgb, #e8730c 6%, var(--surface)); }
+.lx-exemple, .lx-remarque { border-left-color: #8a8f8b; }
+.lx-display { overflow-x: auto; overflow-y: hidden; padding: 0.2rem 0; }
+.lx-list { margin: 0.3rem 0; padding-left: 1.4rem; }
+.lx-table table { width: auto; }
+.lx-figure { margin: 0; text-align: center; }
+.lx-figure img { max-width: 100%; height: auto; background: #fff; border-radius: 6px; }
+.lx-figure figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 0.3rem; }
+.lx-placeholder { border: 1px dashed var(--line); border-radius: 8px; padding: 1rem; color: var(--muted); font-size: 0.9rem; }
+.lx-raw { white-space: pre-wrap; font-size: 0.85rem; }
+.lx-rawblock pre { white-space: pre-wrap; font-size: 0.8rem; background: var(--surface-2); padding: 0.5rem; border-radius: 8px; overflow-x: auto; }
+.lx-qcm { border-left: 4px solid var(--primary); }
+
+/* Éditeur LaTeX */
+.editor-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.editor-code { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.editor-code .cm-editor { height: calc(100vh - 260px); min-height: 420px; font-size: 14px; }
+.editor-pane { max-height: calc(100vh - 210px); overflow-y: auto; }
+.editor-toolbar { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.5rem; }
+.editor-toolbar .btn { padding: 0.2rem 0.55rem; font-size: 0.82rem; }
+.editor-warn { cursor: pointer; }
+.editor-warn:hover { text-decoration: underline; }
+@media (max-width: 960px) {
+  .editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .editor-code .cm-editor { height: 55vh; }
+  .editor-pane { max-height: none; }
+}

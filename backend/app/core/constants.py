@@ -8,6 +8,19 @@ LEVELS = {
     "Tle": "Terminale",
 }
 
+# Séries de l'enseignement général (pas de série au collège). Le technique viendra plus tard.
+SERIES = {
+    "2nde": ("A", "C"),
+    "1ere": ("A1", "A2", "C", "D"),
+    "Tle": ("A1", "A2", "C", "D"),
+}
+
+
+def level_label(level: str | None, serie: str | None = None) -> str:
+    label = LEVELS.get(level or "", level or "")
+    return f"{label} {serie}" if serie else label
+
+
 SELF_REGISTER_ROLES = ("student", "parent", "teacher")
 ALL_ROLES = ("student", "parent", "teacher", "admin")
 

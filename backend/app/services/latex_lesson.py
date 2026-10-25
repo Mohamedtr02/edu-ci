@@ -1,0 +1,437 @@
+"""Lecture des leçons LaTeX écrites avec la classe Edu-CI (`\\documentclass{educi}`).
+
+Le source LaTeX reste la référence (il est compilé tel quel en PDF). Ce module en extrait, sans
+compilateur :
+- les métadonnées (matière, niveau, série, chapitre, titre, titres alternatifs, mots-clés, source) ;
+- une suite de blocs typés pour l'aperçu instantané et la version téléphone (formules affichées par
+  KaTeX côté navigateur), pour la recherche par titre et pour les extraits envoyés au tuteur IA ;
+- les questions (QCM, réponse numérique) corrigées automatiquement par la plateforme.
+
+Tout ce qui n'est pas reconnu est conservé tel quel (bloc « raw ») et signalé : rien n'est perdu,
+le PDF compilé reste fidèle.
+"""
+import bisect
+import hashlib
+import re
+from dataclasses import dataclass, field
+
+META_COMMANDS = ("matiere", "niveau", "serie", "chapitre", "lecon", "titresalternatifs", "motscles", "source")
+BLOCK_KINDS = {
+    "definition": "Définition",
+    "propriete": "Propriété",
+    "theoreme": "Théorème",
+    "methode": "Méthode",
+    "exemple": "Exemple",
+    "remarque": "Remarque",
+}
+# Environnements rendus dans le texte par l'afficheur (listes, formules, tableaux).
+TEXT_ENVS = {
+    "itemize", "enumerate", "equation", "equation*", "align", "align*", "gather", "gather*",
+    "multline", "multline*", "eqnarray", "eqnarray*", "tabular", "array", "cases", "flushleft", "flushright", "quote",
+}
+# Commandes de mise en page sans contenu, ignorées dans l'aperçu.
+LAYOUT_RE = re.compile(
+    r"\\(medskip|bigskip|smallskip|newpage|clearpage|noindent|centering|maketitle|hfill|vfill|par|tableofcontents)\b\s*"
+    r"|\\(vspace|hspace)\*?\{[^{}]*\}"
+)
+SECTION_RE = re.compile(r"\\(section|subsection|subsubsection)\*?\s*\{")
+BEGIN_RE = re.compile(r"\\begin\s*\{([^{}]+)\}")
+
+
+@dataclass
+class Parsed:
+    meta: dict
+    blocks: list
+    warnings: list = field(default_factory=list)  # [{line, message, level}]
+    images: list = field(default_factory=list)  # chemins utilisés par \includegraphics
+    figure_sources: list = field(default_factory=list)  # sources TikZ, dans l'ordre
+
+    @property
+    def questions(self) -> list:
+        return [b for b in self.blocks if b["type"] in ("qcm", "numerique")]
+
+
+def strip_comments(src: str) -> str:
+    """Retire les commentaires % (sauf \\%) en gardant les sauts de ligne, pour des numéros de ligne exacts."""
+    return "\n".join(re.sub(r"(?<!\\)%.*$", "", line) for line in src.split("\n"))
+
+
+def read_group(s: str, i: int, open_c: str = "{", close_c: str = "}") -> tuple[str, int] | None:
+    """Lit un groupe équilibré qui commence à s[i] (après espaces). Renvoie (contenu, index après)."""
+    n = len(s)
+    while i < n and s[i] in " \t\n":
+        i += 1
+    if i >= n or s[i] != open_c:
+        return None
+    depth, j = 0, i
+    while j < n:
+        c = s[j]
+        if c == "\\":
+            j += 2
+            continue
+        if c == open_c:
+            depth += 1
+        elif c == close_c:
+            depth -= 1
+            if depth == 0:
+                return s[i + 1 : j], j + 1
+        j += 1
+    return None
+
+
+def find_env_end(s: str, name: str, start: int) -> tuple[int, int] | None:
+    """Trouve le \\end{name} correspondant (imbrication gérée). Renvoie (début du \\end, fin)."""
+    pat = re.compile(r"\\(begin|end)\s*\{" + re.escape(name) + r"\}")
+    depth = 1
+    for m in pat.finditer(s, start):
+        depth += 1 if m.group(1) == "begin" else -1
+        if depth == 0:
+            return m.start(), m.end()
+    return None
+
+
+def latex_to_text(s: str) -> str:
+    """Texte brut pour la recherche : commandes retirées, arguments conservés."""
+    s = re.sub(r"\\(begin|end)\s*\{[^{}]*\}", " ", s)
+    s = re.sub(r"\\[a-zA-Z@]+\*?(\[[^\]]*\])?", " ", s)
+    s = re.sub(r"[{}$&\\~^_]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _split_list(value: str, seps: str = ";,") -> list[str]:
+    return [p.strip() for p in re.split(f"[{re.escape(seps)}]", value) if p.strip()]
+
+
+class _Parser:
+    def __init__(self, src: str, known_assets: set[str] | None):
+        self.src = strip_comments(src)
+        self.line_starts = [0] + [m.end() for m in re.finditer(r"\n", self.src)]
+        self.known_assets = known_assets
+        self.result = Parsed(meta={}, blocks=[])
+        self.q_index = 0
+
+    def line(self, idx: int) -> int:
+        return bisect.bisect_right(self.line_starts, idx)
+
+    def warn(self, idx: int, message: str, level: str = "warning") -> None:
+        self.result.warnings.append({"line": self.line(idx), "message": message, "level": level})
+
+    # --- Métadonnées -------------------------------------------------------------------------
+    def parse_meta(self, preamble: str) -> None:
+        meta: dict = {}
+        for cmd in META_COMMANDS:
+            m = re.search(r"\\" + cmd + r"\s*(?=\{)", preamble)
+            if m:
+                g = read_group(preamble, m.end())
+                if g:
+                    meta[cmd] = g[0].strip()
+        self.result.meta = {
+            "matiere": meta.get("matiere", ""),
+            "niveau": meta.get("niveau", ""),
+            "serie": meta.get("serie", ""),
+            "chapitre": meta.get("chapitre", ""),
+            "lecon": meta.get("lecon", ""),
+            "titres_alternatifs": _split_list(meta.get("titresalternatifs", ""), ";"),
+            "mots_cles": _split_list(meta.get("motscles", "")),
+            "source": meta.get("source", ""),
+            "macros": self.parse_macros(preamble),
+        }
+
+    @staticmethod
+    def parse_macros(preamble: str) -> dict:
+        """Macros du préambule (\\newcommand, \\DeclareMathOperator) pour que l'aperçu KaTeX les connaisse."""
+        macros: dict = {}
+        for m in re.finditer(r"\\(?:re)?newcommand\*?\s*\{?\s*(\\[A-Za-z]+)\s*\}?\s*(\[\d\])?\s*(?=\{)", preamble):
+            g = read_group(preamble, m.end())
+            if g:
+                macros[m.group(1)] = g[0]
+        for m in re.finditer(r"\\DeclareMathOperator\*?\s*\{\s*(\\[A-Za-z]+)\s*\}\s*(?=\{)", preamble):
+            g = read_group(preamble, m.end())
+            if g:
+                macros[m.group(1)] = "\\operatorname{" + g[0] + "}"
+        return macros
+
+    # --- Corps -------------------------------------------------------------------------------
+    def parse(self) -> Parsed:
+        s = self.src
+        m_doc = re.search(r"\\documentclass\s*(\[[^\]]*\])?\s*\{([^{}]*)\}", s)
+        if m_doc and m_doc.group(2).strip() != "educi":
+            self.warn(m_doc.start(), f"Classe « {m_doc.group(2)} » : utilise \\documentclass{{educi}} pour que la plateforme lise les blocs.")
+        b = re.search(r"\\begin\s*\{document\}", s)
+        e = re.search(r"\\end\s*\{document\}", s)
+        if b:
+            self.parse_meta(s[: b.start()])
+            body_start, body_end = b.end(), e.start() if e else len(s)
+            if not e:
+                self.warn(len(s) - 1, "\\end{document} manquant.", "error")
+        else:
+            self.parse_meta(s)
+            body_start, body_end = 0, len(s)
+            self.warn(0, "\\begin{document} manquant : tout le fichier est lu comme le corps de la leçon.")
+        if not self.result.meta.get("lecon"):
+            self.warn(0, "Titre de la leçon manquant : ajoute \\lecon{…} dans le préambule.")
+        self.result.blocks = self.parse_body(body_start, body_end)
+        return self.result
+
+    def parse_body(self, start: int, end: int) -> list:
+        s, blocks, text_start, i = self.src, [], start, start
+
+        def flush(upto: int) -> None:
+            chunk = s[text_start:upto]
+            pos = text_start
+            for para in re.split(r"\n\s*\n", chunk):
+                clean = LAYOUT_RE.sub("", para).strip()
+                if clean:
+                    blocks.append({"type": "paragraph", "content": clean, "line": self.line(s.find(para, pos) if para else pos)})
+                pos += len(para) + 1
+
+        while i < end:
+            c = s.find("\\", i, end)
+            if c < 0:
+                break
+            m_sec = SECTION_RE.match(s, c)
+            m_beg = BEGIN_RE.match(s, c)
+            if m_sec:
+                g = read_group(s, m_sec.end() - 1)
+                if g:
+                    flush(c)
+                    level = {"section": 1, "subsection": 2, "subsubsection": 3}[m_sec.group(1)]
+                    blocks.append({"type": "heading", "level": level, "text": g[0].strip(), "line": self.line(c)})
+                    i = text_start = g[1]
+                    continue
+            elif m_beg:
+                name = m_beg.group(1).strip()
+                if name not in TEXT_ENVS:
+                    found = find_env_end(s, name, m_beg.end())
+                    if not found:
+                        self.warn(c, f"\\begin{{{name}}} sans \\end{{{name}}}.", "error")
+                        i = m_beg.end()
+                        continue
+                    flush(c)
+                    self.env_block(name, c, m_beg.end(), found[0], blocks)
+                    i = text_start = found[1]
+                    continue
+                found = find_env_end(s, name, m_beg.end())
+                i = found[1] if found else m_beg.end()
+                continue
+            elif s.startswith("\\includegraphics", c):
+                flush(c)
+                j = c + len("\\includegraphics")
+                opts = read_group(s, j, "[", "]")
+                if opts:
+                    j = opts[1]
+                g = read_group(s, j)
+                if g:
+                    blocks.append(self.image_block(g[0].strip(), opts[0] if opts else "", c))
+                    i = text_start = g[1]
+                    continue
+            elif s.startswith("\\numerique", c):
+                args, j = [], c + len("\\numerique")
+                for _ in range(3):
+                    g = read_group(s, j)
+                    if not g:
+                        break
+                    args.append(g[0].strip())
+                    j = g[1]
+                if len(args) == 3:
+                    flush(c)
+                    self.q_index += 1
+                    blocks.append({
+                        "type": "numerique", "index": self.q_index, "key": f"q{self.q_index}", "statement": args[0],
+                        "answer": args[1].replace(",", "."), "tolerance": args[2].replace(",", ".") or "0", "line": self.line(c),
+                    })
+                    i = text_start = j
+                    continue
+                self.warn(c, "\\numerique attend 3 arguments : {énoncé}{réponse}{tolérance}.", "error")
+            i = c + 2 if c + 1 < end else end
+        flush(end)
+        return blocks
+
+    def env_block(self, name: str, at: int, inner_start: int, inner_end: int, blocks: list) -> None:
+        s = self.src
+        if name in BLOCK_KINDS:
+            title = None
+            opt = read_group(s, inner_start, "[", "]")
+            if opt and s[inner_start:opt[1]].strip().startswith("["):
+                title, inner_start = opt[0].strip(), opt[1]
+            blocks.append({
+                "type": "bloc", "kind": name, "label": BLOCK_KINDS[name], "title": title,
+                "content": LAYOUT_RE.sub("", s[inner_start:inner_end]).strip(), "line": self.line(at),
+            })
+        elif name == "qcm":
+            blocks.append(self.qcm_block(at, inner_start, inner_end))
+        elif name == "tikzpicture":
+            source = s[at : inner_end] + "\\end{tikzpicture}"
+            self.result.figure_sources.append(source)
+            blocks.append({"type": "tikz", "figure": len(self.result.figure_sources) - 1, "source": source, "caption": None, "line": self.line(at)})
+        elif name in ("center", "figure", "figure*", "table", "table*", "minipage"):
+            if name == "minipage":
+                g = read_group(s, inner_start)
+                inner_start = g[1] if g else inner_start
+            opt = read_group(s, inner_start, "[", "]")
+            if opt and name.startswith(("figure", "table")):
+                inner_start = opt[1]
+            inner = self.parse_body(inner_start, inner_end)
+            cap = re.search(r"\\caption\s*(?=\{)", s[inner_start:inner_end])
+            if cap:
+                g = read_group(s, inner_start + cap.end())
+                caption = g[0].strip() if g else None
+                for b in inner:
+                    if b["type"] in ("image", "tikz", "table"):
+                        b["caption"] = caption
+                        break
+                inner = [b for b in inner if not (b["type"] == "paragraph" and b["content"].startswith("\\caption"))]
+            blocks.extend(inner)
+        else:
+            self.warn(at, f"Environnement « {name} » non lu par l'aperçu : il apparaît tel quel ici et normalement dans le PDF.")
+            blocks.append({"type": "raw", "env": name, "content": s[at : inner_end] + f"\\end{{{name}}}", "line": self.line(at)})
+
+    def qcm_block(self, at: int, inner_start: int, inner_end: int) -> dict:
+        s = self.src
+        g = read_group(s, inner_start)
+        statement, j = (g[0].strip(), g[1]) if g else ("", inner_start)
+        if not g:
+            self.warn(at, "\\begin{qcm} attend l'énoncé entre accolades : \\begin{qcm}{Énoncé}.", "error")
+        choices, hints, correction = [], [], None
+        for m in re.finditer(r"\\(bonne|mauvaise|indice|correction)\s*(?=\{)", s[j:inner_end]):
+            arg = read_group(s, j + m.end())
+            if not arg:
+                continue
+            kind, text = m.group(1), arg[0].strip()
+            if kind in ("bonne", "mauvaise"):
+                choices.append({"text": text, "correct": kind == "bonne"})
+            elif kind == "indice":
+                hints.append(text)
+            else:
+                correction = text
+        self.q_index += 1
+        n_correct = sum(c["correct"] for c in choices)
+        if len(choices) < 2:
+            self.warn(at, "Un QCM doit proposer au moins deux réponses (\\bonne{…} et \\mauvaise{…}).", "error")
+        elif n_correct == 0:
+            self.warn(at, "QCM sans bonne réponse : ajoute \\bonne{…}.", "error")
+        elif n_correct > 1:
+            self.warn(at, "QCM à plusieurs bonnes réponses : affiché, mais corrigé automatiquement seulement à partir de la phase 2.")
+        return {
+            "type": "qcm", "index": self.q_index, "key": f"q{self.q_index}", "statement": statement,
+            "choices": choices, "hints": hints[:3], "correction": correction, "line": self.line(at),
+        }
+
+    def image_block(self, path: str, options: str, at: int) -> dict:
+        self.result.images.append(path)
+        if self.known_assets is not None and path not in self.known_assets:
+            candidates = [a for a in self.known_assets if a.rsplit(".", 1)[0] == path]  # \includegraphics{fig} sans extension
+            if candidates:
+                path = candidates[0]
+            else:
+                self.warn(at, f"Image manquante : « {path} ». Ajoute ce fichier dans les fichiers de la leçon.", "error")
+        width = re.search(r"width\s*=\s*([^,\]]+)", options)
+        return {"type": "image", "path": path, "width": width.group(1).strip() if width else None, "caption": None, "line": self.line(at)}
+
+
+def parse_lesson(src: str, known_assets: set[str] | None = None) -> Parsed:
+    return _Parser(src, known_assets).parse()
+
+
+def search_text(parsed: Parsed) -> str:
+    m = parsed.meta
+    parts = [m.get("lecon", ""), " ".join(m.get("titres_alternatifs", [])), " ".join(m.get("mots_cles", [])), m.get("chapitre", "")]
+    for b in parsed.blocks:
+        if b["type"] == "heading":
+            parts.append(b["text"])
+        elif b["type"] in ("bloc", "paragraph"):
+            parts.append(((b.get("label") or "") + " " + (b.get("title") or "") + " " + latex_to_text(b["content"])).strip())
+        elif b["type"] in ("qcm", "numerique"):
+            parts.append(latex_to_text(b["statement"]))
+    return "\n".join(p for p in parts if p)
+
+
+def source_hash(src: str, assets: dict[str, int] | None = None) -> str:
+    h = hashlib.sha256(src.encode("utf-8"))
+    for path, asset_id in sorted((assets or {}).items()):
+        h.update(f"\0{path}={asset_id}".encode())
+    return h.hexdigest()
+
+
+def public_blocks(blocks: list, reveal_answers: bool) -> list:
+    """Blocs envoyés au navigateur. Pour un élève : ni bonnes réponses, ni corrections, ni indices."""
+    if reveal_answers:
+        return blocks
+    out = []
+    for b in blocks:
+        if b["type"] == "qcm":
+            out.append({**{k: v for k, v in b.items() if k not in ("correction", "hints")}, "choices": [{"text": c["text"]} for c in b["choices"]], "hint_count": len(b["hints"])})
+        elif b["type"] == "numerique":
+            out.append({k: v for k, v in b.items() if k not in ("answer", "tolerance")})
+        else:
+            out.append(b)
+    return out
+
+
+# --- Modèles de départ et conversion des anciennes leçons --------------------------------------
+
+_SPECIAL = {"\\": r"\textbackslash{}", "%": r"\%", "&": r"\&", "#": r"\#", "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}", "$": r"\$"}
+
+
+def escape_text(s: str) -> str:
+    return "".join(_SPECIAL.get(c, c) for c in s)
+
+
+def template(*, matiere: str, niveau: str, serie: str = "", chapitre: str = "", lecon: str = "Titre de la leçon") -> str:
+    serie_line = f"\\serie{{{serie}}}\n" if serie else ""
+    return f"""\\documentclass{{educi}}
+\\matiere{{{escape_text(matiere)}}}
+\\niveau{{{escape_text(niveau)}}}
+{serie_line}\\chapitre{{{escape_text(chapitre)}}}
+\\lecon{{{escape_text(lecon)}}}
+\\titresalternatifs{{}}  % autres titres, séparés par des points-virgules
+\\motscles{{}}          % mots-clés, séparés par des virgules
+\\source{{}}            % origine du contenu (auteur, manuel, site…)
+
+\\begin{{document}}
+
+\\section{{Introduction}}
+Écris ici le contenu. Les formules s'écrivent entre dollars : $ax + b = 0$.
+
+\\begin{{definition}}
+…
+\\end{{definition}}
+
+\\begin{{methode}}
+…
+\\end{{methode}}
+
+\\begin{{exemple}}
+…
+\\end{{exemple}}
+
+\\section{{Exercices}}
+\\begin{{qcm}}{{Énoncé de la question}}
+  \\bonne{{bonne réponse}}
+  \\mauvaise{{réponse fausse}}
+  \\mauvaise{{autre réponse fausse}}
+  \\indice{{un premier indice (facultatif)}}
+\\end{{qcm}}
+
+\\end{{document}}
+"""
+
+
+def legacy_to_latex(*, matiere: str, niveau: str, serie: str, chapitre: str, lecon: str, content: str, exercises: list) -> str:
+    """Convertit une leçon d'avant LaTeX (texte + QCM en base) en source educi, pour pouvoir la copier et la modifier."""
+    paras = "\n\n".join(escape_text(p.strip()) for p in re.split(r"\n\s*\n", content or "") if p.strip())
+    qcms = []
+    for ex in exercises:
+        lines = [f"\\begin{{qcm}}{{{escape_text(ex.question)}}}"]
+        for k, choice in enumerate(ex.choices):
+            lines.append(f"  \\{'bonne' if k == ex.correct_index else 'mauvaise'}{{{escape_text(str(choice))}}}")
+        lines += [f"  \\indice{{{escape_text(h)}}}" for h in (ex.hints or [])[:3]]
+        if ex.explanation:
+            lines.append(f"  \\correction{{{escape_text(ex.explanation)}}}")
+        lines.append("\\end{qcm}")
+        qcms.append("\n".join(lines))
+    head = template(matiere=matiere, niveau=niveau, serie=serie, chapitre=chapitre, lecon=lecon).split("\\begin{document}")[0]
+    body = f"\\section{{Cours}}\n{paras}\n"
+    if qcms:
+        body += "\n\\section{Exercices}\n" + "\n\n".join(qcms) + "\n"
+    return f"{head}\\begin{{document}}\n\n{body}\n\\end{{document}}\n"

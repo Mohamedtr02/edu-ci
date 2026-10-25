@@ -22,13 +22,15 @@ tester, pas pour des élèves en production.
 
 1. Va sur <https://render.com>, **Get Started**, **GitHub**. Autorise Render à lire le dépôt `edu-ci`.
 2. Dans le tableau de bord : **New +** → **Blueprint**. Choisis le dépôt `Mohamedtr02/edu-ci`.
-   Render lit le fichier `render.yaml` et propose deux services : `edu-ci-api` et `edu-ci-web`.
+   Render lit le fichier `render.yaml` et propose trois services : `edu-ci-api`, `edu-ci-web` et `edu-ci-latex`
+   (compilation PDF des leçons LaTeX ; son jeton est généré et partagé automatiquement avec l'API).
 3. Render demande deux valeurs :
    - **DATABASE_URL** : colle l'adresse Neon de l'étape 1.
    - **SEED_PASSWORD** : invente le mot de passe des comptes de démonstration (au moins 10 caractères).
      Il remplace `Demo12345!`, qui est public : sans cela, n'importe qui pourrait entrer en administrateur
      et consommer tes crédits d'IA.
-4. Clique **Apply**. Le premier déploiement prend 5 à 10 minutes.
+4. Clique **Apply**. Le premier déploiement prend 5 à 10 minutes (jusqu'à 20 minutes pour `edu-ci-latex`, qui met en
+   cache les packages LaTeX). Sur l'offre gratuite, une compilation PDF prend environ 1 minute.
 5. Quand les deux services sont **Live**, ouvre `edu-ci-api` et regarde son adresse en haut (ex. `https://edu-ci-api.onrender.com`).
    - Si elle est exactement `https://edu-ci-api.onrender.com` : rien à faire.
    - Sinon (Render ajoute un suffixe quand le nom est déjà pris) : ouvre `edu-ci-web` → **Environment** →
@@ -65,6 +67,7 @@ les deux services (les migrations de la base s'appliquent toutes seules au déma
 | Page blanche ou erreur à la connexion juste après une longue pause | attendre 1 minute (réveil des services), recharger |
 | « Connexion impossible » permanente | Render → `edu-ci-web` → **Environment** : vérifier **API_ORIGIN** (adresse exacte de l'API), puis redéployer |
 | L'API ne démarre pas (`edu-ci-api` → **Logs**) | vérifier **DATABASE_URL** (adresse Neon complète, avec `?sslmode=require`) |
+| « Compiler le PDF » échoue avec « injoignable » | le service `edu-ci-latex` se réveille : réessayer une minute plus tard ; sinon vérifier **COMPILER_URL** de `edu-ci-api` (adresse exacte de `edu-ci-latex`) |
 | Le tuteur répond « mode local » | administrateur → Intelligence artificielle : saisir une clé et activer un fournisseur |
 
 Important : ne change jamais **SECRET_KEY** dans Render (il chiffre les clés d'IA enregistrées) ;

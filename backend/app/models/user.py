@@ -17,6 +17,7 @@ class User(Base):
     # MVP : un seul rôle par compte (student, parent, teacher, admin).
     role: Mapped[str] = mapped_column(String(20), index=True)
     level: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    serie: Mapped[str | None] = mapped_column(String(4), nullable=True)  # lycée : A, C, A1, A2, D
     # Enseignant : une seule discipline enseignée (un enseignant par matière dans une classe).
     subject_id: Mapped[int | None] = mapped_column(ForeignKey("subjects.id"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

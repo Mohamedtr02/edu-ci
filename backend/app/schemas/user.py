@@ -9,4 +9,5 @@ class UserOut(BaseModel):
     full_name: str
     role: str
     level: str | None = None
+    serie: str | None = None
     subject_id: int | None = None

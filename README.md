@@ -76,7 +76,8 @@ backend/app/
                  ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         64 tests (pytest)
+  tests/         83 tests (pytest)
+services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
   components/    AppShell, UI, TutorChat      lib/  api, auth, hooks, formats
@@ -103,6 +104,43 @@ cd apps/web; npm run typecheck; npm run build
 python -m app.cli create-admin vous@domaine.ci      # crée un administrateur
 python -m app.cli reminders                          # rappels du jour (à planifier 1×/jour)
 ```
+
+## Leçons en LaTeX (éditeur intégré)
+
+Les leçons s'écrivent en LaTeX directement dans Edu-CI (*Bibliothèque & éditeur*), sans outil extérieur :
+code à gauche (coloration, complétion, barre d'insertion), **aperçu instantané** à droite (formules affichées
+par KaTeX, tel que l'élève le voit sur téléphone), bouton **Compiler le PDF** pour la mise en page exacte et les
+figures TikZ. Une leçon = un fichier, avec la classe `educi` :
+
+```latex
+\documentclass{educi}
+\matiere{Mathématiques} \niveau{3e} \chapitre{Calcul littéral}
+\lecon{Équations du premier degré}
+\titresalternatifs{Résolution d'une équation à une inconnue}
+\motscles{équation, inconnue}
+\begin{document}
+\begin{definition} … $ax + b = 0$ … \end{definition}
+\begin{methode}[Résoudre] … \end{methode}
+\begin{qcm}{Résoudre $2x + 3 = 11$} \bonne{$x = 4$} \mauvaise{$x = 7$} \indice{…} \end{qcm}
+\numerique{Résoudre $3x = 12$.}{4}{0}
+\end{document}
+```
+
+La plateforme lit ces blocs : titre et mots-clés pour la recherche, blocs pour le tuteur, QCM transformés en
+exercices corrigés automatiquement (réponses jamais envoyées à l'élève avant sa tentative). Images : onglet
+*Fichiers* de l'éditeur. Cycle de vie : brouillon (enregistré automatiquement) → **version figée** → validée par
+un administrateur (bibliothèque Edu-CI) ou publiée par un enseignant à sa classe. Un enseignant ne modifie jamais
+une leçon Edu-CI : il la publie telle quelle ou la **copie** pour l'adapter. Niveaux de la 6e à la Terminale ;
+séries 2nde A/C, 1ère et Terminale A1/A2/C/D.
+
+La compilation PDF passe par un service isolé (`services/latex-compiler`, moteur Tectonic en mode `--untrusted`) :
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d latex   # première fois : 10 à 15 minutes (packages LaTeX mis en cache)
+```
+
+avec `COMPILER_URL` et `COMPILER_TOKEN` dans `backend/.env` (voir `.env.example`). Sans ce service, tout fonctionne
+sauf le bouton « Compiler le PDF ».
 
 ## Tuteur IA et documents pédagogiques (RAG)
 

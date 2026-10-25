@@ -100,7 +100,7 @@ def create_mock_exam(data: MockExamIn, user: User = Depends(require_roles("stude
         level = user.level
 
     q = select(Exercise).join(Course, Course.id == Exercise.course_id).where(
-        Course.published.is_(True), Course.subject_id == subject.id, Course.level == level
+        Course.published.is_(True), Course.subject_id == subject.id, Course.level == level, Exercise.archived.is_(False)
     )
     if data.course_ids:
         q = q.where(Course.id.in_(data.course_ids))

@@ -8,6 +8,7 @@ from app.core.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models import Attempt, Course, Exercise, Lesson, Subject, User
 from app.services.access import exercise_in_open_exam
+from app.services.lessons import count_lessons, library_lesson_filter, visible_version
 
 router = APIRouter(tags=["catalogue"])
 
@@ -19,14 +20,15 @@ def _course_out(db: Session, c: Course) -> dict:
         "title": c.title,
         "description": c.description,
         "level": c.level,
-        "level_label": LEVELS.get(c.level, c.level),
+        "series": c.series or [],
+        "level_label": LEVELS.get(c.level, c.level) + (f" ({', '.join(c.series)})" if c.series else ""),
         "subject_id": c.subject_id,
         "subject_name": subject.name if subject else "",
         "version": c.version,
         "validated": c.validated,
         "author_id": c.author_id,
-        "lesson_count": db.scalar(select(func.count(Lesson.id)).where(Lesson.course_id == c.id)),
-        "exercise_count": db.scalar(select(func.count(Exercise.id)).where(Exercise.course_id == c.id)),
+        "lesson_count": count_lessons(db, c.id),
+        "exercise_count": db.scalar(select(func.count(Exercise.id)).where(Exercise.course_id == c.id, Exercise.archived.is_(False))),
     }
 
 
@@ -39,15 +41,18 @@ def subjects(_: User = Depends(get_current_user), db: Session = Depends(get_db))
 def list_courses(
     level: str | None = None,
     subject_id: int | None = None,
-    _: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    q = select(Course).where(Course.published.is_(True)).order_by(Course.subject_id, Course.title)
+    q = select(Course).where(Course.published.is_(True)).order_by(Course.subject_id, Course.position, Course.title)
     if level:
         q = q.where(Course.level == level)
     if subject_id:
         q = q.where(Course.subject_id == subject_id)
-    return [_course_out(db, c) for c in db.scalars(q)]
+    courses = list(db.scalars(q))
+    if user.role == "student" and user.serie:  # chapitres de sa série (ou communs à toutes les séries)
+        courses = [c for c in courses if not c.series or user.serie in c.series]
+    return [_course_out(db, c) for c in courses]
 
 
 @router.get("/courses/{course_id}")
@@ -55,7 +60,9 @@ def get_course(course_id: int, user: User = Depends(get_current_user), db: Sessi
     course = db.get(Course, course_id)
     if course is None or (not course.published and user.role not in ("teacher", "admin")):
         raise HTTPException(status_code=404, detail="Cours introuvable.")
-    lessons = db.scalars(select(Lesson).where(Lesson.course_id == course_id).order_by(Lesson.position, Lesson.id)).all()
+    lessons = db.scalars(
+        select(Lesson).where(Lesson.course_id == course_id, library_lesson_filter()).order_by(Lesson.position, Lesson.id)
+    ).all()
     return {
         **_course_out(db, course),
         "lessons": [
@@ -63,7 +70,7 @@ def get_course(course_id: int, user: User = Depends(get_current_user), db: Sessi
                 "id": l.id,
                 "title": l.title,
                 "position": l.position,
-                "exercise_count": db.scalar(select(func.count(Exercise.id)).where(Exercise.lesson_id == l.id)),
+                "exercise_count": db.scalar(select(func.count(Exercise.id)).where(Exercise.lesson_id == l.id, Exercise.archived.is_(False))),
             }
             for l in lessons
         ],
@@ -72,14 +79,23 @@ def get_course(course_id: int, user: User = Depends(get_current_user), db: Sessi
 
 @router.get("/lessons/{lesson_id}")
 def get_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.api.v1.library import lesson_view  # import local : évite une dépendance circulaire
+
     lesson = db.get(Lesson, lesson_id)
     course = db.get(Course, lesson.course_id) if lesson else None
-    if lesson is None or course is None or (not course.published and user.role not in ("teacher", "admin")):
+    if lesson is None or course is None:
         raise HTTPException(status_code=404, detail="Leçon introuvable.")
-    siblings = db.scalars(select(Lesson).where(Lesson.course_id == course.id).order_by(Lesson.position, Lesson.id)).all()
+    version = visible_version(db, user, lesson)  # 404 si l'utilisateur n'y a pas accès
+    if version is None and lesson.owner_id is None and not course.published and user.role not in ("teacher", "admin"):
+        raise HTTPException(status_code=404, detail="Leçon introuvable.")
+    # Navigation entre les leçons publiques du chapitre (une copie personnelle n'a pas de voisines).
+    siblings = db.scalars(select(Lesson).where(Lesson.course_id == course.id, library_lesson_filter()).order_by(Lesson.position, Lesson.id)).all()
     ids = [s.id for s in siblings]
-    i = ids.index(lesson.id)
-    exercises = db.scalars(select(Exercise).where(Exercise.lesson_id == lesson.id).order_by(Exercise.id)).all()
+    i = ids.index(lesson.id) if lesson.id in ids else -1
+    exq = select(Exercise).where(Exercise.lesson_id == lesson.id, Exercise.archived.is_(False)).order_by(Exercise.id)
+    if version is not None:  # les QCM d'une leçon LaTeX sont affichés dans son contenu
+        exq = exq.where(Exercise.latex_key.is_(None))
+    exercises = db.scalars(exq).all()
     staff = user.role in ("teacher", "admin")
     out_ex = []
     for e in exercises:
@@ -100,15 +116,19 @@ def get_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Sessi
                 {"chosen_index": last.chosen_index, "is_correct": last.is_correct} if last else None
             )
         out_ex.append(item)
-    return {
+    out = {
         "id": lesson.id,
         "title": lesson.title,
         "content": lesson.content,
-        "course": {"id": course.id, "title": course.title, "validated": course.validated, "level": course.level},
+        "format": "text",
+        "course": {"id": course.id, "title": course.title, "validated": course.validated or lesson.owner_id is not None, "level": course.level},
         "prev_lesson_id": ids[i - 1] if i > 0 else None,
-        "next_lesson_id": ids[i + 1] if i < len(ids) - 1 else None,
+        "next_lesson_id": ids[i + 1] if 0 <= i < len(ids) - 1 else None,
         "exercises": out_ex,
     }
+    if version is not None:
+        out.update(lesson_view(db, user, lesson, version))
+    return out
 
 
 class AttemptIn(BaseModel):
@@ -124,7 +144,7 @@ def attempt_exercise(
 ):
     exercise = db.get(Exercise, exercise_id)
     course = db.get(Course, exercise.course_id) if exercise else None
-    if exercise is None or course is None or not course.published:
+    if exercise is None or course is None or exercise.archived or not (course.published or db.get(Lesson, exercise.lesson_id).owner_id):
         raise HTTPException(status_code=404, detail="Exercice introuvable.")
     if exercise_in_open_exam(db, student.id, exercise.id):
         # sinon la correction renvoyée ici donnerait les réponses de l'examen blanc en cours

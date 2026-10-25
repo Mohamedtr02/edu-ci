@@ -26,6 +26,28 @@ services:
         value: "true"
       - key: AI_PROVIDER
         value: local
+      # Service de compilation LaTeX ci-dessous (adresse publique, protégée par le jeton partagé)
+      - key: COMPILER_URL
+        value: https://edu-ci-latex.onrender.com
+      - key: COMPILER_TOKEN
+        fromService:
+          type: web
+          name: edu-ci-latex
+          envVarKey: COMPILER_TOKEN
+
+  # Compilation LaTeX (Tectonic), isolée : pas d'accès à la base ni aux clés d'IA.
+  # Environ 1 minute par leçon sur l'offre gratuite ; seul ce service serait à passer sur une offre payante si besoin.
+  - type: web
+    name: edu-ci-latex
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./services/latex-compiler/Dockerfile
+    dockerContext: ./services/latex-compiler
+    healthCheckPath: /health
+    envVars:
+      - key: COMPILER_TOKEN
+        generateValue: true
 
   - type: web
     name: edu-ci-web

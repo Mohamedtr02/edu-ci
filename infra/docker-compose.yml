@@ -18,5 +18,21 @@ services:
       timeout: 5s
       retries: 10
 
+  # Compilation LaTeX des leçons (première construction : 10 à 15 minutes, packages LaTeX mis en cache).
+  latex:
+    build: ../services/latex-compiler
+    image: educi-latex
+    container_name: edu-ci-latex
+    restart: unless-stopped
+    environment:
+      COMPILER_TOKEN: ${COMPILER_TOKEN:-dev-compiler-token}
+    ports:
+      - "127.0.0.1:8090:8080"
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
+
 volumes:
   edu_ci_pgdata:

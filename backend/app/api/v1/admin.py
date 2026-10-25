@@ -25,7 +25,7 @@ def users(role: str | None = None, q: str | None = None, _: User = Depends(requi
         like = f"%{q.lower()}%"
         query = query.where(func.lower(User.email).like(like) | func.lower(User.full_name).like(like))
     return [
-        {"id": u.id, "email": u.email, "full_name": u.full_name, "role": u.role, "level": u.level, "is_active": u.is_active, "subject_id": u.subject_id, "created_at": u.created_at.isoformat()}
+        {"id": u.id, "email": u.email, "full_name": u.full_name, "role": u.role, "level": u.level, "serie": u.serie, "is_active": u.is_active, "subject_id": u.subject_id, "created_at": u.created_at.isoformat()}
         for u in db.scalars(query)
     ]
 

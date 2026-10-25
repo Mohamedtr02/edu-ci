@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.constants import LEVELS
+from app.core.constants import LEVELS, SERIES
 from app.core.deps import get_current_user
 from app.core.security import (
     COOKIE_NAME,
@@ -51,6 +51,7 @@ class RegisterIn(BaseModel):
     full_name: str = Field(min_length=2, max_length=120)
     role: Literal["student", "parent", "teacher"]
     level: str | None = None
+    serie: str | None = None  # élève du lycée : A, C (2nde) ; A1, A2, C, D (1ère, Terminale)
     subject_id: int | None = None  # enseignant : sa matière
 
     @field_validator("full_name")
@@ -68,6 +69,15 @@ class AuthOut(BaseModel):
     user: UserOut
     access_token: str
     token_type: str = "bearer"
+
+
+def check_serie(level: str | None, serie: str | None) -> str | None:
+    allowed = SERIES.get(level or "")
+    if not allowed:
+        return None  # collège : pas de série
+    if serie not in allowed:
+        raise HTTPException(status_code=422, detail=f"Choisis ta série : {', '.join(allowed)}.")
+    return serie
 
 
 def _set_cookie(response: Response, token: str) -> None:
@@ -89,8 +99,9 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
         if data.level not in LEVELS:
             raise HTTPException(status_code=422, detail="Choisis ton niveau scolaire.")
         level = data.level
+        serie = check_serie(level, data.serie)
     else:
-        level = None
+        level = serie = None
     subject_id = None
     if data.role == "teacher":
         if not data.subject_id or db.get(Subject, data.subject_id) is None:
@@ -104,6 +115,7 @@ def register(data: RegisterIn, response: Response, db: Session = Depends(get_db)
         full_name=data.full_name,
         role=data.role,
         level=level,
+        serie=serie,
         subject_id=subject_id,
     )
     db.add(user)
@@ -141,6 +153,7 @@ def me(user: User = Depends(get_current_user)):
 class ProfileIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     level: str | None = None
+    serie: str | None = None
     subject_id: int | None = None
 
 
@@ -154,6 +167,9 @@ def update_me(data: ProfileIn, user: User = Depends(get_current_user), db: Sessi
         if data.level not in LEVELS:
             raise HTTPException(status_code=422, detail="Niveau inconnu.")
         user.level = data.level
+        user.serie = check_serie(data.level, data.serie)
+    elif data.serie is not None and user.role == "student":
+        user.serie = check_serie(user.level, data.serie)
     if data.subject_id is not None and data.subject_id != user.subject_id:
         if user.role != "teacher":
             raise HTTPException(status_code=400, detail="Seuls les enseignants ont une matière.")

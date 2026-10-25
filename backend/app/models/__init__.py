@@ -1,7 +1,17 @@
 from app.models.ai import AIConversation, AIMessage
 from app.models.assignments import Assignment, AssignmentChange, AssignmentPreparation
 from app.models.documents import AppSetting, Document, DocumentChunk
-from app.models.content import Attempt, Course, Exercise, Lesson, Subject
+from app.models.content import (
+    Attempt,
+    Course,
+    Exercise,
+    LatexBuild,
+    Lesson,
+    LessonAsset,
+    LessonVersion,
+    Publication,
+    Subject,
+)
 from app.models.exams import MockExam, MockExamAttempt, MockExamQuestion, OfficialExamDate
 from app.models.notification import Notification
 from app.models.planning import PlanningConstraint, StudySession, WeeklyGoal
@@ -10,7 +20,7 @@ from app.models.user import ParentStudentLink, User
 
 __all__ = [
     "AIConversation", "AIMessage", "Assignment", "AssignmentChange", "AssignmentPreparation",
-    "Attempt", "Course", "Exercise", "Lesson", "Subject", "MockExam", "MockExamAttempt",
+    "Attempt", "Course", "Exercise", "LatexBuild", "Lesson", "LessonAsset", "LessonVersion", "Publication", "Subject", "MockExam", "MockExamAttempt",
     "MockExamQuestion", "OfficialExamDate", "Notification", "PlanningConstraint", "StudySession",
     "WeeklyGoal", "ClassMembership", "ClassTeacher", "SchoolClass", "AppSetting", "Document", "DocumentChunk", "ParentStudentLink", "User",
 ]

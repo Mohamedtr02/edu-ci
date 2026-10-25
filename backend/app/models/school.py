@@ -13,6 +13,7 @@ class SchoolClass(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80))
     level: Mapped[str] = mapped_column(String(10))
+    serie: Mapped[str | None] = mapped_column(String(4), nullable=True)
     # Créateur de la classe (professeur principal) : il gère les élèves et les collègues.
     teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     join_code: Mapped[str] = mapped_column(String(12), unique=True, index=True)

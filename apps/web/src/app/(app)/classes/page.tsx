@@ -10,10 +10,12 @@ import type { Level, SchoolClass } from "@/lib/types";
 export default function ClassesPage() {
   const { user } = useAuth();
   const { data, error, loading, reload } = useApi<SchoolClass[]>("/classes");
-  const meta = useApi<{ levels: Level[] }>("/meta");
+  const meta = useApi<{ levels: (Level & { series: string[] })[] }>("/meta");
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [level, setLevel] = useState("3e");
+  const [serie, setSerie] = useState("");
+  const levelSeries = meta.data?.levels.find((l) => l.code === level)?.series ?? [];
   const [code, setCode] = useState("");
   const [joined, setJoined] = useState<string | null>(null);
   const { run, busy, error: actErr } = useAction();
@@ -69,9 +71,10 @@ export default function ClassesPage() {
       )}
       {creating && (
         <Modal title="Nouvelle classe" onClose={() => setCreating(false)}>
-          <form className="stack" onSubmit={(e) => { e.preventDefault(); run(async () => { await api("/classes", { body: { name, level } }); setCreating(false); setName(""); await reload(); }); }}>
+          <form className="stack" onSubmit={(e) => { e.preventDefault(); run(async () => { await api("/classes", { body: { name, level, serie: levelSeries.length ? serie : null } }); setCreating(false); setName(""); await reload(); }); }}>
             <Field label="Nom">{(id) => <input id={id} required minLength={2} value={name} onChange={(e) => setName(e.target.value)} placeholder="3ème A" />}</Field>
-            <Field label="Niveau">{(id) => <select id={id} value={level} onChange={(e) => setLevel(e.target.value)}>{meta.data?.levels.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select>}</Field>
+            <Field label="Niveau">{(id) => <select id={id} value={level} onChange={(e) => { setLevel(e.target.value); setSerie(""); }}>{meta.data?.levels.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select>}</Field>
+            {levelSeries.length > 0 && <Field label="Série">{(id) => <select id={id} required value={serie} onChange={(e) => setSerie(e.target.value)}><option value="">Choisir…</option>{levelSeries.map((s) => <option key={s}>{s}</option>)}</select>}</Field>}
             <p className="small muted">Tu deviens professeur principal de la classe pour ta matière. Donne le code enseignant à tes collègues des autres matières.</p>
             <button className="btn primary" disabled={busy}>Créer</button>
           </form>

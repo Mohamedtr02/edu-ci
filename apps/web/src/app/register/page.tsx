@@ -12,9 +12,10 @@ import type { Level, Subject } from "@/lib/types";
 export default function RegisterPage() {
   const { register } = useAuth();
   const router = useRouter();
-  const meta = useApi<{ levels: Level[]; subjects: Subject[] }>("/meta");
+  const meta = useApi<{ levels: (Level & { series: string[] })[]; subjects: Subject[] }>("/meta");
   const [role, setRole] = useState("student");
-  const [form, setForm] = useState({ full_name: "", email: "", password: "", level: "", subject_id: "" });
+  const [form, setForm] = useState({ full_name: "", email: "", password: "", level: "", serie: "", subject_id: "" });
+  const series = meta.data?.levels.find((l) => l.code === form.level)?.series ?? [];
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [k]: e.target.value });
@@ -29,6 +30,7 @@ export default function RegisterPage() {
         ...rest,
         role,
         level: role === "student" ? form.level : undefined,
+        serie: role === "student" && series.length ? form.serie : undefined,
         subject_id: role === "teacher" ? Number(subject_id) : undefined,
       });
       router.replace("/dashboard");
@@ -56,11 +58,21 @@ export default function RegisterPage() {
         {role === "student" && (
           <Field label="Niveau scolaire">
             {(id) => (
-              <select id={id} required value={form.level} onChange={set("level")}>
+              <select id={id} required value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value, serie: "" })}>
                 <option value="">Choisir…</option>
                 {meta.data?.levels.map((l) => (
                   <option key={l.code} value={l.code}>{l.label}</option>
                 ))}
+              </select>
+            )}
+          </Field>
+        )}
+        {role === "student" && series.length > 0 && (
+          <Field label="Série">
+            {(id) => (
+              <select id={id} required value={form.serie} onChange={set("serie")}>
+                <option value="">Choisir…</option>
+                {series.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             )}
           </Field>

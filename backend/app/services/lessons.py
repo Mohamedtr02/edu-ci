@@ -1,0 +1,188 @@
+"""Leçons LaTeX : droits, versions, publication et exercices.
+
+Règles :
+- bibliothèque Edu-CI (owner_id vide) : seul un administrateur la modifie ; un enseignant la publie telle
+  quelle ou en fait une copie personnelle ;
+- une version est figée : modifier le brouillon n'affecte ni les versions validées ni les publications ;
+- les QCM de la version courante deviennent des exercices (correction automatique, examens blancs, tuteur).
+"""
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.constants import LEVELS
+from app.models import (
+    ClassMembership,
+    Course,
+    Exercise,
+    Lesson,
+    LessonAsset,
+    LessonVersion,
+    Publication,
+    Subject,
+    User,
+)
+from app.services.access import teacher_class_ids
+from app.services.latex_lesson import legacy_to_latex, parse_lesson, search_text, source_hash, template
+
+
+def is_library(lesson: Lesson) -> bool:
+    return lesson.owner_id is None
+
+
+def can_edit(user: User, lesson: Lesson) -> bool:
+    if user.role == "admin":
+        return True
+    return user.role == "teacher" and lesson.owner_id == user.id
+
+
+def require_edit(user: User, lesson: Lesson | None) -> Lesson:
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="Leçon introuvable.")
+    if not can_edit(user, lesson):
+        if is_library(lesson) and user.role == "teacher":
+            raise HTTPException(status_code=403, detail="Les leçons de la bibliothèque Edu-CI ne se modifient pas : fais-en une copie.")
+        raise HTTPException(status_code=403, detail="Tu ne peux pas modifier cette leçon.")
+    return lesson
+
+
+def active_assets(db: Session, lesson_id: int) -> dict[str, int]:
+    rows = db.execute(
+        select(LessonAsset.path, LessonAsset.id).where(LessonAsset.lesson_id == lesson_id, LessonAsset.active.is_(True)).order_by(LessonAsset.id)
+    ).all()
+    return {path: asset_id for path, asset_id in rows}
+
+
+def draft_source(db: Session, lesson: Lesson) -> str:
+    """Brouillon courant ; à défaut, source de la dernière version ; à défaut, conversion de l'ancienne leçon."""
+    if lesson.draft_latex:
+        return lesson.draft_latex
+    last = db.scalar(select(LessonVersion).where(LessonVersion.lesson_id == lesson.id).order_by(LessonVersion.number.desc()).limit(1))
+    if last:
+        return last.source_latex
+    course = db.get(Course, lesson.course_id)
+    subject = db.get(Subject, course.subject_id)
+    serie = ", ".join(course.series or [])
+    exercises = db.scalars(
+        select(Exercise).where(Exercise.lesson_id == lesson.id, Exercise.archived.is_(False)).order_by(Exercise.id)
+    ).all()
+    if lesson.content.strip() or exercises:
+        return legacy_to_latex(
+            matiere=subject.name, niveau=LEVELS.get(course.level, course.level), serie=serie, chapitre=course.title,
+            lecon=lesson.title, content=lesson.content, exercises=exercises,
+        )
+    return template(matiere=subject.name, niveau=LEVELS.get(course.level, course.level), serie=serie, chapitre=course.title, lecon=lesson.title)
+
+
+def create_version(db: Session, lesson: Lesson, user: User, note: str = "") -> LessonVersion:
+    src = draft_source(db, lesson)
+    assets = active_assets(db, lesson.id)
+    parsed = parse_lesson(src, set(assets))
+    errors = [w for w in parsed.warnings if w["level"] == "error"]
+    if errors:
+        detail = "; ".join(f"ligne {w['line']} : {w['message']}" for w in errors[:5])
+        raise HTTPException(status_code=422, detail=f"Corrige d'abord ces erreurs : {detail}")
+    digest = source_hash(src, assets)
+    last = db.scalar(select(LessonVersion).where(LessonVersion.lesson_id == lesson.id).order_by(LessonVersion.number.desc()).limit(1))
+    if last and last.source_hash == digest:
+        return last  # rien n'a changé depuis la dernière version
+    used = {p: a for p, a in assets.items() if p in parsed.images or any(b.get("path") == p for b in parsed.blocks)}
+    version = LessonVersion(
+        lesson_id=lesson.id,
+        number=(last.number + 1) if last else 1,
+        source_latex=src,
+        source_hash=digest,
+        blocks=parsed.blocks,
+        meta=parsed.meta,
+        assets=used,
+        search_text=search_text(parsed),
+        note=note.strip()[:300],
+        created_by=user.id,
+    )
+    db.add(version)
+    db.flush()
+    return version
+
+
+def make_current(db: Session, lesson: Lesson, version: LessonVersion) -> None:
+    """La version devient celle de référence : titre, mots-clés et exercices de la leçon suivent."""
+    meta = version.meta or {}
+    lesson.current_version_id = version.id
+    if meta.get("lecon"):
+        lesson.title = meta["lecon"][:160]
+    lesson.alt_titles = meta.get("titres_alternatifs", [])
+    lesson.keywords = meta.get("mots_cles", [])
+    lesson.source = meta.get("source", "")
+    lesson.content = version.search_text
+    sync_exercises(db, lesson, version)
+
+
+def sync_exercises(db: Session, lesson: Lesson, version: LessonVersion) -> None:
+    """QCM à une seule bonne réponse -> exercices. Les exercices retirés sont archivés (l'historique des tentatives reste)."""
+    existing = {e.latex_key: e for e in db.scalars(select(Exercise).where(Exercise.lesson_id == lesson.id)) if e.latex_key}
+    for e in db.scalars(select(Exercise).where(Exercise.lesson_id == lesson.id, Exercise.latex_key.is_(None))):
+        e.archived = True  # anciennes questions remplacées par celles du source LaTeX
+    seen = set()
+    for b in version.blocks:
+        if b["type"] != "qcm":
+            continue
+        correct = [i for i, c in enumerate(b["choices"]) if c["correct"]]
+        if len(correct) != 1:
+            continue
+        seen.add(b["key"])
+        fields = dict(
+            question=b["statement"], choices=[c["text"] for c in b["choices"]], correct_index=correct[0],
+            explanation=b.get("correction") or "", hints=b.get("hints") or [], archived=False,
+        )
+        ex = existing.get(b["key"])
+        if ex is None:
+            db.add(Exercise(lesson_id=lesson.id, course_id=lesson.course_id, latex_key=b["key"], **fields))
+        else:
+            for k, v in fields.items():
+                setattr(ex, k, v)
+    for key, ex in existing.items():
+        if key not in seen:
+            ex.archived = True
+    db.flush()
+
+
+def exercise_ids_by_key(db: Session, lesson_id: int) -> dict[str, int]:
+    return dict(db.execute(
+        select(Exercise.latex_key, Exercise.id).where(Exercise.lesson_id == lesson_id, Exercise.latex_key.is_not(None), Exercise.archived.is_(False))
+    ).all())
+
+
+def student_class_ids(db: Session, student_id: int) -> list[int]:
+    return list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == student_id)))
+
+
+def visible_version(db: Session, user: User, lesson: Lesson) -> LessonVersion | None:
+    """Version qu'un utilisateur peut lire, ou None (leçon non visible). Lève 404 si aucun accès.
+
+    Élève : version publiée par son enseignant (prioritaire), sinon version validée de la bibliothèque.
+    """
+    if user.role in ("teacher", "admin") and (user.role == "admin" or lesson.owner_id in (None, user.id)):
+        if lesson.current_version_id:
+            return db.get(LessonVersion, lesson.current_version_id)
+        last = db.scalar(select(LessonVersion).where(LessonVersion.lesson_id == lesson.id).order_by(LessonVersion.number.desc()).limit(1))
+        return last
+    class_ids = student_class_ids(db, user.id) if user.role == "student" else (teacher_class_ids(db, user.id) if user.role == "teacher" else [])
+    pub = db.scalar(
+        select(Publication).where(Publication.lesson_id == lesson.id, Publication.class_id.in_(class_ids or [0])).order_by(Publication.id.desc()).limit(1)
+    )
+    if pub:
+        return db.get(LessonVersion, pub.version_id)
+    if is_library(lesson) and lesson.status == "validated" and lesson.current_version_id:
+        return db.get(LessonVersion, lesson.current_version_id)
+    if is_library(lesson) and lesson.status == "validated" and lesson.current_version_id is None:
+        return None  # ancienne leçon (texte), visible
+    raise HTTPException(status_code=404, detail="Leçon introuvable.")
+
+
+def library_lesson_filter():
+    """Leçons visibles dans le catalogue public : bibliothèque, validées."""
+    return (Lesson.owner_id.is_(None)) & (Lesson.status == "validated")
+
+
+def count_lessons(db: Session, course_id: int) -> int:
+    return db.scalar(select(func.count(Lesson.id)).where(Lesson.course_id == course_id, library_lesson_filter()))

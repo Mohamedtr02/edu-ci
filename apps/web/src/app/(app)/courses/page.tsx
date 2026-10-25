@@ -16,10 +16,24 @@ export default function CoursesPage() {
   const { data, error, loading, reload } = useApi<Course[]>("/courses", { level, subject_id: subject });
   const { run, busy, error: actErr } = useAction();
   const admin = user?.role === "admin";
+  const published = useApi<{ lesson_id: number; title: string; chapter: string; subject_name: string; teacher_name: string }[]>(user?.role === "student" ? "/my-lessons" : null);
 
   return (
     <>
       <PageHead title="Cours" subtitle="Par niveau, matière et chapitre." />
+      {published.data && published.data.length > 0 && (
+        <section className="card" style={{ marginBottom: "1rem" }}>
+          <h2>Publiés par mes enseignants</h2>
+          <ul className="list">
+            {published.data.map((p) => (
+              <li key={p.lesson_id} className="row between">
+                <Link href={`/lessons/${p.lesson_id}`}><strong>{p.title}</strong></Link>
+                <span className="small muted">{p.subject_name} · {p.chapter} · {p.teacher_name}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="row" style={{ marginBottom: "1rem" }}>
         <select aria-label="Niveau" value={level} onChange={(e) => setLevel(e.target.value)} style={{ width: "auto" }}>
           <option value="">Tous les niveaux</option>
