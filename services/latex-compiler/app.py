@@ -29,6 +29,9 @@ ERROR_RE = re.compile(r"error: ([^:\n]+?):(\d+): (.+)")
 FIGURE_HEADER = r"""\documentclass[tikz,border=3pt]{standalone}
 \usepackage{amsmath,amssymb,xcolor}
 \usetikzlibrary{calc,arrows.meta,positioning,patterns,angles,quotes,intersections}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{tkz-tab}
 \definecolor{educivert}{HTML}{0B6B3A}
 \definecolor{educiorange}{HTML}{E8730C}
 """

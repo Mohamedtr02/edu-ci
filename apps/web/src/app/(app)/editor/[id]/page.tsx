@@ -43,6 +43,9 @@ const SNIPPETS: [string, string][] = [
   ["Liste", "\\begin{itemize}\n  \\item \n  \\item \n\\end{itemize}\n"],
   ["Tableau", "\\begin{center}\n\\begin{tabular}{|c|c|}\n\\hline\n$x$ & $f(x)$ \\\\ \\hline\n0 & 1 \\\\ \\hline\n\\end{tabular}\n\\end{center}\n"],
   ["Figure TikZ", "\\begin{center}\n\\begin{tikzpicture}\n  \\draw (0,0) -- (4,0) -- (2,3) -- cycle;\n\\end{tikzpicture}\n\\end{center}\n"],
+  ["Courbe", "\\begin{center}\n\\begin{tikzpicture}\n\\begin{axis}[axis lines=middle, xlabel={$x$}, ylabel={$y$}, domain=-3:3, samples=100, grid=both]\n  \\addplot[thick, blue] {x^2 - 1};\n  \\addlegendentry{$f(x) = x^2 - 1$}\n\\end{axis}\n\\end{tikzpicture}\n\\end{center}\n"],
+  ["Tableau de signes", "\\begin{center}\n\\begin{tikzpicture}\n\\tkzTabInit{$x$/1, $2x - 4$/1}{$-\\infty$, $2$, $+\\infty$}\n\\tkzTabLine{, -, z, +, }\n\\end{tikzpicture}\n\\end{center}\n"],
+  ["Tableau de variations", "\\begin{center}\n\\begin{tikzpicture}\n\\tkzTabInit{$x$/1, $f'(x)$/1, $f(x)$/2}{$-\\infty$, $0$, $+\\infty$}\n\\tkzTabLine{, -, z, +, }\n\\tkzTabVar{+/ $+\\infty$, -/ $-1$, +/ $+\\infty$}\n\\end{tikzpicture}\n\\end{center}\n"],
 ];
 
 export default function EditorPage() {

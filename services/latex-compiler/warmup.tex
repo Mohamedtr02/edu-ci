@@ -1,15 +1,24 @@
 % Compilé une fois à la construction de l'image : met en cache les packages LaTeX courants.
+% Garder cette liste en accord avec PRELOADED_PACKAGES (backend/app/services/latex_lesson.py) : un package absent
+% d'ici est téléchargé pendant la compilation (lent, peut échouer sur l'hébergement gratuit).
 \documentclass{educi}
-\usepackage{multicol,siunitx,booktabs,pgfplots,mathrsfs,cancel,tabularx,wrapfig,float,caption,subcaption,fancyhdr,lastpage,stmaryrd,esvect,tkz-tab}
-\pgfplotsset{compat=1.18}
+\usepackage{multicol,siunitx,booktabs,mathrsfs,cancel,tabularx,wrapfig,float,caption,subcaption,fancyhdr,lastpage,stmaryrd,esvect}
+\usepackage{mathtools,amsthm,multirow,colortbl,xlop,icomma,ulem}
 \matiere{Mathématiques}\niveau{3e}\chapitre{Préchauffage}\lecon{Préchauffage}
 \begin{document}
 \section{Test}
-\begin{definition}[Titre] $\frac{a}{b}$, $\sqrt{x}$, $\vec{u}$, \SI{3}{\metre}. \end{definition}
+\begin{definition}[Titre] $\frac{a}{b}$, $\sqrt{x}$, $\vec{u}$, \SI{3}{\metre}, $3,5$. \end{definition}
 \begin{propriete} x \end{propriete}\begin{theoreme} x \end{theoreme}\begin{methode} x \end{methode}
 \begin{exemple} x \end{exemple}\begin{remarque} x \end{remarque}
 \begin{tikzpicture}\draw[->] (0,0) -- (1,1); \end{tikzpicture}
-\begin{tikzpicture}\begin{axis}\addplot {x^2};\end{axis}\end{tikzpicture}
+\begin{tikzpicture}\begin{axis}[axis lines=middle,domain=-2:2]\addplot {x^2 - 1};\end{axis}\end{tikzpicture}
+\begin{tikzpicture}
+\tkzTabInit{$x$/1, $f'(x)$/1, $f(x)$/2}{$-\infty$, $0$, $+\infty$}
+\tkzTabLine{, -, z, +, }
+\tkzTabVar{+/ $+\infty$, -/ $-1$, +/ $+\infty$}
+\end{tikzpicture}
+\opadd{125}{37}
+\begin{tabular}{|c|c|}\hline\multirow{2}{*}{a} & b \\ \cline{2-2} & c \\ \hline\end{tabular}
 \begin{qcm}{Q} \bonne{a} \mauvaise{b} \end{qcm}
 \numerique{Q}{4}{0}
 \end{document}

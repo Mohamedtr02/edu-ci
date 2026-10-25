@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         137 tests (pytest)
+  tests/         145 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -134,6 +134,16 @@ exercices corrigés automatiquement (réponses jamais envoyées à l'élève ava
 un administrateur (bibliothèque Edu-CI) ou publiée par un enseignant à sa classe. Un enseignant ne modifie jamais
 une leçon Edu-CI : il la publie telle quelle ou la **copie** pour l'adapter. Niveaux de la 6e à la Terminale ;
 séries 2nde A/C, 1ère et Terminale A1/A2/C/D.
+
+**Figures, courbes et tableaux.** La classe charge TikZ (figures géométriques, diagrammes), **PGFPlots** (courbes de
+fonctions : `\begin{axis}` dans un `tikzpicture`) et **tkz-tab** (tableaux de signes et de variations) : rien à ajouter
+au préambule, et des modèles sont proposés dans la barre d'insertion de l'éditeur. Ces figures sont compilées en images
+pour l'aperçu, la page de l'élève et le tuteur, qui reçoit aussi leur contenu lu dans le code (« courbe de y = x^2 - 1
+sur [-2 ; 3] », « variations de f(x) : +∞ ↘ -1 ↗ +∞ ») pour pouvoir les expliquer. Packages préinstallés en plus :
+multicol, siunitx, booktabs, mathrsfs, cancel, tabularx, wrapfig, float, caption, subcaption, fancyhdr, lastpage,
+stmaryrd, esvect, mathtools, amsthm, multirow, colortbl, xlop (opérations posées), icomma, ulem. Un autre package reste
+possible, mais l'aperçu prévient qu'il sera téléchargé pendant la compilation (plus lent, peut échouer sur l'hébergement
+gratuit).
 
 ### Questions corrigées automatiquement et indices
 

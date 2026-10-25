@@ -199,7 +199,7 @@ def test_tutor_shows_lesson_illustrations_with_their_description(seeded, make_ad
     student = make_user("student")
     r = student.post("/ai/chat", {"message": "C'est quoi un circuit électrique simple ?", "mode": "comprendre"}).json()
     assert r["illustrations"] and r["illustrations"][0]["label"] == "Figure A" and r["illustrations"][0]["type"] == "image"
-    assert "Schéma d'un circuit" in systems[-1] and "tu ne vois pas leur contenu" in systems[-1]
+    assert "Schéma d'un circuit" in systems[-1] and "Tu ne vois pas les images" in systems[-1]
     assert student.get(r["illustrations"][0]["url"].removeprefix("/api/v1")).content.startswith(b"\x89PNG")
     conv = student.get(f"/ai/conversations/{r['conversation_id']}").json()
     assert conv["messages"][1]["illustrations"][0]["label"] == "Figure A"

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import LEVELS
 from app.models import ClassMembership, Course, LatexBuild, Lesson, LessonAsset, LessonVersion, Publication, Subject, User
+from app.services.latex_lesson import figure_summary
 from app.services.lessons import visible_version
 from app.services.retrieval import normalize, search
 
@@ -190,7 +191,7 @@ def lesson_illustrations(db: Session, c: _Candidate, sources: list[TutorSource],
     for j, b in enumerate(c.version.blocks):
         if b["type"] not in ("image", "tikz"):
             continue
-        description = ""
+        description = summary = ""
         if b["type"] == "image":
             asset_id = (c.version.assets or {}).get(b["path"])
             if not asset_id:
@@ -202,10 +203,11 @@ def lesson_illustrations(db: Session, c: _Candidate, sources: list[TutorSource],
             if build is None or b["figure"] >= len(build.figures or []) or not build.figures[b["figure"]]:
                 continue  # figure TikZ pas encore compilée
             url = f"/api/v1/builds/{build.id}/figures/{b['figure']}"
+            summary = figure_summary(b.get("source", ""))
         near = any(i - 1 <= j <= i + 2 for i in chosen)
-        matches = bool(set(normalize(f"{b.get('caption') or ''} {description}")) & terms)
+        matches = bool(set(normalize(f"{b.get('caption') or ''} {description} {summary}")) & terms)
         if near or matches:
-            found.append({"type": b["type"], "url": url, "caption": b.get("caption") or "", "alt": description,
+            found.append({"type": b["type"], "url": url, "caption": b.get("caption") or "", "alt": description, "summary": summary,
                           "lesson_id": c.lesson.id, "lesson_title": c.lesson.title, "_score": 2 * matches + near})
     found.sort(key=lambda x: -x["_score"])
     return [{k: v for k, v in f.items() if k != "_score"} for f in found]

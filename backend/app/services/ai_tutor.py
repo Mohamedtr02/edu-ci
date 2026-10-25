@@ -108,10 +108,13 @@ def build_system(req: TutorRequest) -> str:
         figs = []
         for ill in req.illustrations:
             text = " — ".join(t for t in (ill.get("caption"), ill.get("alt")) if t) or "sans légende ni description"
+            if ill.get("summary"):
+                text += f" ; contenu lu dans le code de la figure : {ill['summary']}"
             figs.append(f"[{ill['label']}] {text}")
         context.append(
-            "Illustrations affichées sous ta réponse (tu ne vois pas leur contenu : n'en dis rien de plus que leur légende et "
-            "leur description ; tu peux y renvoyer l'élève, par exemple « regarde la Figure A ») :\n" + "\n".join(figs)
+            "Illustrations affichées sous ta réponse. Tu ne vois pas les images : n'en dis rien de plus que leur légende, leur "
+            "description et le contenu lu dans leur code (courbes, tableau de variations, étiquettes), que tu peux expliquer. "
+            "Renvoie l'élève à la figure (par exemple « regarde la Figure A ») :\n" + "\n".join(figs)
         )
     if req.exercise and not req.exercise_attempted:
         rule = "Pour l'exercice en cours sur la plateforme, ne donne JAMAIS la réponse finale : guide l'élève jusqu'à ce qu'il la trouve."

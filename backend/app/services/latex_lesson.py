@@ -42,6 +42,16 @@ BEGIN_RE = re.compile(r"\\begin\s*\{([^{}]+)\}")
 QUESTION_ENVS = {"qcm": 1, "vraifaux": 2, "numerique": 3, "courte": 2}
 QUESTION_TYPES = ("qcm", "vraifaux", "numerique", "courte")
 
+# Packages chargés par la classe educi ou préinstallés dans le service de compilation
+# (services/latex-compiler/educi.cls et warmup.tex : garder les trois listes en accord).
+CLASS_PACKAGES = {"babel", "amsmath", "amssymb", "graphicx", "tikz", "xcolor", "tcolorbox", "geometry", "enumitem", "array", "pgfplots", "tkz-tab"}
+PRELOADED_PACKAGES = CLASS_PACKAGES | {
+    "multicol", "siunitx", "booktabs", "mathrsfs", "cancel", "tabularx", "wrapfig", "float", "caption", "subcaption",
+    "fancyhdr", "lastpage", "stmaryrd", "esvect", "mathtools", "amsthm", "multirow", "colortbl", "xlop", "icomma", "ulem",
+    "inputenc", "fontenc",  # noyau LaTeX
+}
+USEPACKAGE_RE = re.compile(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
+
 
 def parse_options(text: str) -> dict:
     """[partiel, difficulte=2, unite=cm] -> {"partiel": True, "difficulte": "2", "unite": "cm"}"""
@@ -267,8 +277,17 @@ class _Parser:
             self.warn(0, "\\begin{document} manquant : tout le fichier est lu comme le corps de la leçon.")
         if not self.result.meta.get("lecon"):
             self.warn(0, "Titre de la leçon manquant : ajoute \\lecon{…} dans le préambule.")
+        self.check_packages(body_start if b else 0)
         self.result.blocks = self.parse_body(body_start, body_end)
         return self.result
+
+    def check_packages(self, preamble_end: int) -> None:
+        """Signale (sans bloquer) les packages non préinstallés : téléchargés pendant la compilation, lents ou en échec."""
+        for m in USEPACKAGE_RE.finditer(self.src, 0, preamble_end):
+            for name in (p.strip() for p in m.group(1).split(",")):
+                if name and name not in PRELOADED_PACKAGES:
+                    self.warn(m.start(), f"Package « {name} » non préinstallé : il sera téléchargé pendant la compilation du PDF "
+                                         "(plus lent, peut échouer sur l'hébergement gratuit). L'aperçu ne change pas.")
 
     def parse_body(self, start: int, end: int) -> list:
         s, blocks, text_start, i = self.src, [], start, start
@@ -473,6 +492,125 @@ def search_text(parsed: Parsed) -> str:
         elif b["type"] in QUESTION_TYPES:
             parts.append(latex_to_text(b["statement"]))
     return "\n".join(p for p in parts if p)
+
+
+def _split_top(s: str, sep: str = ",") -> list[str]:
+    """Découpe sur les virgules hors accolades et hors formules $…$."""
+    parts, depth, math, cur = [], 0, False, ""
+    for i, ch in enumerate(s):
+        if ch == "$" and (i == 0 or s[i - 1] != "\\"):
+            math = not math
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        if ch == sep and depth == 0 and not math:
+            parts.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        parts.append(cur.strip())
+    return parts
+
+
+def _math_text(s: str) -> str:
+    s = s.strip().strip("$").strip()
+    s = s.replace("\\infty", "∞").replace("\\,", " ").replace("\\dfrac", "\\frac")
+    return re.sub(r"\s+", " ", s)
+
+
+def _command_args(src: str, name: str, count: int) -> list[list[str]]:
+    """Arguments {…} (après un éventuel […]) de chaque occurrence de \\name."""
+    out = []
+    for m in re.finditer(r"\\" + name + r"\b", src):
+        j = m.end()
+        opt = read_group(src, j, "[", "]")
+        if opt:
+            j = opt[1]
+        args = []
+        for _ in range(count):
+            g = read_group(src, j)
+            if not g:
+                break
+            args.append(g[0])
+            j = g[1]
+        if len(args) == count:
+            out.append(args)
+    return out
+
+
+def figure_summary(source: str, limit: int = 400) -> str:
+    """Ce que montre une figure TikZ, lu dans son code : courbes (pgfplots), tableau de signes ou de variations
+    (tkz-tab), étiquettes. Donné au tuteur pour qu'il puisse expliquer la figure sans la voir."""
+    src = strip_comments(source)
+    parts: list[str] = []
+
+    # Tableau de signes / de variations (tkz-tab)
+    init = _command_args(src, "tkzTabInit", 2)
+    if init:
+        rows = [_math_text(r.split("/")[0]) for r in _split_top(init[0][0])]
+        xs = [_math_text(v) for v in _split_top(init[0][1])]
+        parts.append(f"tableau : {rows[0] if rows else 'x'} = {', '.join(xs)}")
+        lines = [(m.start(), "line", a[0]) for m, a in zip(re.finditer(r"\\tkzTabLine\b", src), _command_args(src, "tkzTabLine", 1))]
+        lines += [(m.start(), "var", a[0]) for m, a in zip(re.finditer(r"\\tkzTabVar\b", src), _command_args(src, "tkzTabVar", 1))]
+        for k, (_, kind, arg) in enumerate(sorted(lines)):
+            label = rows[k + 1] if k + 1 < len(rows) else f"ligne {k + 2}"
+            items = _split_top(arg)
+            if kind == "line":
+                signs = [{"z": "0", "d": "||", "t": "|", "h": "interdit"}.get(i.strip(), _math_text(i)) for i in items if i.strip()]
+                parts.append(f"signe de {label} : {' '.join(signs)}")
+            else:
+                values, arrows = [], {"+": "↗", "-": "↘"}
+                prev = None
+                for item in items:
+                    pos, _, val = item.partition("/")
+                    pos = pos.strip()
+                    if prev is not None and pos in ("+", "-"):
+                        values.append("↗" if pos == "+" else "↘")
+                    values.append(_math_text(val) or "?")
+                    prev = pos if pos in arrows else prev
+                parts.append(f"variations de {label} : {' '.join(values)}")
+
+    # Courbes (pgfplots)
+    axis = re.search(r"\\begin\{axis\}\s*(\[[^\]]*\])?", src)
+    if axis:
+        opts = axis.group(1) or ""
+        domain = re.search(r"domain\s*=\s*([^,\]]+)", opts)
+        for m in re.finditer(r"\\addplot\+?\s*(\[[^\]]*\])?\s*(?=\{|coordinates|table|\()", src):
+            popt = m.group(1) or ""
+            j = m.end()
+            g = read_group(src, j)
+            pd = re.search(r"domain\s*=\s*([^,\]]+)", popt) or domain
+            where = f" sur [{pd.group(1).replace(':', ' ; ')}]" if pd else ""
+            if g and not src[j:].lstrip().startswith(("coordinates", "table")):
+                parts.append(f"courbe de y = {_math_text(g[0])}{where}")
+            elif src[j:].lstrip().startswith("coordinates"):
+                pts = read_group(src, src.index("coordinates", j) + len("coordinates"))
+                parts.append(f"points {pts[0].strip()[:120]}" if pts else "nuage de points")
+        for key in ("xlabel", "ylabel", "title"):
+            km = re.search(key + r"\s*=\s*\{?([^,\]}]+)", opts)
+            if km:
+                parts.append(f"{key} : {_math_text(km.group(1))}")
+        legends = [_math_text(a[0]) for a in _command_args(src, "addlegendentry", 1)]
+        if legends:
+            parts.append("légende : " + ", ".join(legends))
+
+    # Étiquettes des autres figures (points, noms, valeurs)
+    if not parts:
+        labels = []
+        # \node[…] (nom) at (x,y) {texte}, ou node[…]{texte} au milieu d'un \draw
+        for m in re.finditer(r"\bnode\b(?:\s*\[[^\]]*\]|\s*\([^)]*\)|\s*at\s*\([^)]*\))*\s*\{([^{}]*)\}", src):
+            t = _math_text(m.group(1))
+            if t and t not in labels:
+                labels.append(t)
+        n_draw = len(re.findall(r"\\draw\b", src))
+        if labels:
+            parts.append("étiquettes : " + ", ".join(labels[:12]))
+        if n_draw:
+            parts.append(f"{n_draw} tracé(s)")
+    text = " ; ".join(parts)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def source_hash(src: str, assets: dict[str, int] | None = None) -> str:

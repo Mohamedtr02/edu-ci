@@ -11,6 +11,9 @@
 \RequirePackage{graphicx}
 \RequirePackage{tikz}
 \usetikzlibrary{calc,arrows.meta,positioning,patterns,angles,quotes,intersections}
+\RequirePackage{pgfplots}  % courbes de fonctions : environnement axis dans un tikzpicture
+\pgfplotsset{compat=1.18}
+\RequirePackage{tkz-tab}   % tableaux de signes et de variations
 \RequirePackage{xcolor}
 \RequirePackage{tcolorbox}
 \tcbuselibrary{skins,breakable}
