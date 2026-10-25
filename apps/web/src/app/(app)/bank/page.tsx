@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
+import EvaluationSettingsFields, { defaultSettings, settingsBody } from "@/components/EvaluationSettings";
 import LatexText from "@/components/LatexText";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, PageHead } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -91,7 +92,7 @@ export default function BankPage() {
           const r = await api<{ queued: number; skipped: number }>("/bank/hints/generate", { body: { exercise_ids: editableSelected } });
           setNotice(`${r.queued} exercice(s) en cours de génération d'indices (en arrière-plan), ${r.skipped} ignoré(s) car déjà pourvus. Recharge dans un instant pour les relire.`);
         })}>Générer les indices manquants</button>
-        {user.role === "teacher" && <button className="btn sm accent" disabled={selected.length === 0} onClick={() => setExamModal(true)}>Créer un examen blanc</button>}
+        {user.role === "teacher" && <button className="btn sm accent" disabled={selected.length === 0} onClick={() => setExamModal(true)}>Créer une évaluation</button>}
         {selected.length > 0 && <button className="btn sm ghost" onClick={() => setSelected([])}>Tout désélectionner</button>}
         <button className="btn sm ghost" onClick={() => bank.reload()}>Recharger</button>
       </div>
@@ -170,17 +171,19 @@ function ExamModal({ ids, onClose, onDone }: { ids: number[]; onClose: () => voi
   const classes = useApi<SchoolClass[]>("/classes");
   const mine = (classes.data ?? []).filter((c) => c.my_subject_id === user?.subject_id);
   const [f, setF] = useState({ class_id: "", title: "", duration_minutes: "30" });
+  const [settings, setSettings] = useState(defaultSettings());
   const { run, busy, error } = useAction();
   return (
-    <Modal title={`Examen blanc (${ids.length} question${ids.length > 1 ? "s" : ""})`} onClose={onClose}>
+    <Modal title={`Évaluation (${ids.length} question${ids.length > 1 ? "s" : ""})`} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); run(async () => {
-        await api("/mock-exams", { body: { subject_id: user?.subject_id, class_id: Number(f.class_id), exercise_ids: ids, title: f.title || undefined, duration_minutes: Number(f.duration_minutes) } });
-        onDone("Examen blanc créé : les élèves de la classe ont été prévenus.");
+        await api("/mock-exams", { body: { subject_id: user?.subject_id, class_id: Number(f.class_id), exercise_ids: ids, title: f.title || undefined, duration_minutes: Number(f.duration_minutes), ...settingsBody(settings) } });
+        onDone("Évaluation créée : les élèves de la classe ont été prévenus.");
       }); }}>
         <ErrorBox message={error} />
         <Field label="Classe">{(id) => <select id={id} required value={f.class_id} onChange={(e) => setF({ ...f, class_id: e.target.value })}><option value="">Choisir…</option>{mine.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</Field>
         <Field label="Titre (facultatif)">{(id) => <input id={id} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} />}</Field>
         <Field label="Durée (minutes)">{(id) => <input id={id} type="number" min={5} max={240} value={f.duration_minutes} onChange={(e) => setF({ ...f, duration_minutes: e.target.value })} />}</Field>
+        <EvaluationSettingsFields value={settings} onChange={setSettings} />
         <p className="small muted">Seules les questions du niveau de la classe sont retenues. La correction est automatique ; les réponses restent cachées pendant l&apos;épreuve.</p>
         <button className="btn primary" disabled={busy}>Créer</button>
       </form>

@@ -154,8 +154,8 @@ def get_hints(exercise_id: int, level: int = 1, student: User = Depends(require_
     if ex is None or ex.archived:
         raise HTTPException(status_code=404, detail="Exercice introuvable.")
     visible_version(db, student, db.get(Lesson, ex.lesson_id))  # 404 si la leçon n'est pas accessible
-    if exercise_in_open_exam(db, student.id, ex.id):
-        raise HTTPException(status_code=409, detail="Pas d'indice pendant ton examen blanc.")
+    if exercise_in_open_exam(db, student.id, ex.id, for_hints=True):
+        raise HTTPException(status_code=409, detail="Pas d'indice pendant cette évaluation.")
     hints = served_hints(ex)
     level = max(1, min(level, len(hints) or 1))
     used = set(db.scalars(select(HintUse.level).where(HintUse.student_id == student.id, HintUse.exercise_id == ex.id)))

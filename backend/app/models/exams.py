@@ -25,6 +25,8 @@ class OfficialExamDate(Base):
 
 
 class MockExam(Base):
+    """Évaluation : examen blanc, interrogation, devoir, évaluation de chapitre ou entraînement."""
+
     __tablename__ = "mock_exams"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -34,6 +36,16 @@ class MockExam(Base):
     title: Mapped[str] = mapped_column(String(160))
     level: Mapped[str] = mapped_column(String(10))
     duration_minutes: Mapped[int] = mapped_column(Integer)
+    # interrogation | devoir | examen_blanc | evaluation | entrainement (voir services/evaluations.py)
+    kind: Mapped[str] = mapped_column(String(20), default="examen_blanc")
+    opens_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closes_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=1)  # 0 = illimité
+    results_visibility: Mapped[str] = mapped_column(String(12), default="immediate")  # immediate | after_close | manual
+    corrections_visibility: Mapped[str] = mapped_column(String(12), default="immediate")  # immediate | after_close | never
+    results_released: Mapped[bool] = mapped_column(Boolean, default=False)  # « manual » : notes publiées par l'enseignant
+    hints_allowed: Mapped[bool] = mapped_column(Boolean, default=False)
+    course_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)  # chapitres évalués
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -44,7 +56,10 @@ class MockExamQuestion(Base):
     exam_id: Mapped[int] = mapped_column(ForeignKey("mock_exams.id", ondelete="CASCADE"), index=True)
     exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"))
     position: Mapped[int] = mapped_column(Integer)
-    points: Mapped[int] = mapped_column(Integer, default=1)
+    points: Mapped[float] = mapped_column(Float, default=1.0)
+    # Question figée à la création (énoncé, choix, réponse, correction) : modifier ensuite l'exercice
+    # ne change ni l'évaluation ni les notes déjà obtenues.
+    snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class MockExamAttempt(Base):
@@ -56,6 +71,7 @@ class MockExamAttempt(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)  # notation partielle possible
-    max_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     overtime: Mapped[bool] = mapped_column(Boolean, default=False)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     answers: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {exercise_id: index choisi}

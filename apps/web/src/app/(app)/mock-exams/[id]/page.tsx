@@ -2,45 +2,70 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import EvaluationSettingsFields, { STATE_LABELS, settingsBody, settingsFrom, type EvalSettings } from "@/components/EvaluationSettings";
 import LatexText from "@/components/LatexText";
 import QuestionInput, { isAnswered, type Answer, type Kind } from "@/components/QuestionInput";
 import { Badge, ErrorBox, Loading, Notice, PageHead, Progress } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { fmtDate, pct } from "@/lib/format";
+import { fmtDateTime, pct } from "@/lib/format";
 import { useAction, useApi } from "@/lib/hooks";
+
+const RESULTS_TEXT: Record<string, string> = {
+  immediate: "Ta note s'affiche dès que tu rends ta copie.",
+  after_close: "Ta note sera visible après la fermeture.",
+  manual: "Ta note sera visible quand ton professeur la publiera.",
+};
 
 export default function MockExamPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const { data, error, loading, reload } = useApi<any>(`/mock-exams/${id}`);
+  const { data, error, loading, reload, setData } = useApi<any>(`/mock-exams/${id}`);
   const [attempt, setAttempt] = useState<{ attempt_id: number; deadline: string } | null>(null);
   const { run, busy, error: actErr } = useAction();
-  if (loading) return <Loading />;
+  if (loading && !data) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (!data || !user) return null;
 
   if (attempt) return <Taking exam={data} attempt={attempt} />;
   const student = user.role === "student";
+  const st = STATE_LABELS[data.state] ?? { label: data.state };
+  const period = [data.opens_at && `ouverture ${fmtDateTime(data.opens_at)}`, data.closes_at && `fermeture ${fmtDateTime(data.closes_at)}`].filter(Boolean).join(" · ");
   return (
     <>
-      <PageHead title={data.title} subtitle={`${data.subject_name} · ${data.question_count} questions · ${data.duration_minutes} min`} />
+      <PageHead
+        title={data.title}
+        subtitle={`${data.kind_label} · ${data.subject_name} · ${data.question_count} questions · ${data.max_score} points · ${data.duration_minutes} min`}
+        actions={<Badge kind={st.kind}>{st.label}</Badge>}
+      />
+      {period && <p className="small muted" style={{ marginTop: 0 }}>{period}</p>}
       <ErrorBox message={actErr} />
       {student ? (
         <div className="card stack">
-          <p>Le chronomètre démarre dès que tu commences. Tu peux rendre ta copie à tout moment ; une copie rendue après la fin du temps est signalée comme « hors délai ».</p>
-          <div><button className="btn primary" disabled={busy} onClick={() => run(async () => setAttempt(await api("/mock-exams/" + id + "/attempts", { method: "POST" })))}>Commencer l&apos;examen</button></div>
+          {data.state === "a_venir" && <Notice>Cette évaluation ouvre le {fmtDateTime(data.opens_at)}. Le sujet sera visible à ce moment-là.</Notice>}
+          {data.state === "ferme" && <Notice>Cette évaluation est fermée.</Notice>}
+          {data.state === "ouvert" && (
+            <>
+              <p>
+                Le chronomètre démarre dès que tu commences{data.closes_at ? ` (et s'arrête au plus tard à la fermeture, le ${fmtDateTime(data.closes_at)})` : ""}.
+                Une copie rendue après la fin du temps est signalée « hors délai ».
+              </p>
+              <p className="small muted" style={{ margin: 0 }}>
+                {data.attempts_left === null ? "Tentatives illimitées." : `Tentative(s) restante(s) : ${data.attempts_left}.`} {RESULTS_TEXT[data.results_visibility]}
+                {data.hints_allowed ? " Les indices sont autorisés." : " Pas d'indice pendant l'évaluation."}
+              </p>
+              <div>
+                <button className="btn primary" disabled={busy || data.attempts_left === 0} onClick={() => run(async () => setAttempt(await api(`/mock-exams/${id}/attempts`, { method: "POST" })))}>
+                  {data.attempts_left === 0 ? "Plus de tentative" : "Commencer"}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       ) : (
-        <>
-          <Results examId={id} />
-          <section className="card mt">
-            <h2>Sujet</h2>
-            <ol>{data.questions.map((q: any) => <li key={q.exercise_id} style={{ marginBottom: 8 }}><LatexText text={q.question} /><div className="small muted">Bonne réponse : <LatexText text={expected(q)} /></div></li>)}</ol>
-          </section>
-        </>
+        <TeacherView exam={data} onChange={setData} />
       )}
-      <p className="mt"><Link href="/mock-exams">← Tous les examens blancs</Link></p>
+      <p className="mt"><Link href="/mock-exams">← Toutes les évaluations</Link></p>
     </>
   );
 }
@@ -54,27 +79,84 @@ function expected(q: any): string {
   return "";
 }
 
-function Results({ examId }: { examId: string }) {
-  const { data, error, loading } = useApi<any>(`/mock-exams/${examId}/results`);
-  if (loading) return <Loading />;
-  if (error) return <ErrorBox message={error} />;
-  if (!data) return null;
+function TeacherView({ exam, onChange }: { exam: any; onChange: (e: any) => void }) {
+  const results = useApi<any>(`/mock-exams/${exam.id}/results`);
+  const [settings, setSettings] = useState<EvalSettings>(settingsFrom(exam));
+  const [points, setPoints] = useState<Record<string, string>>(Object.fromEntries(exam.questions.map((q: any) => [String(q.exercise_id), String(q.points)])));
+  const [notice, setNotice] = useState<string | null>(null);
+  const { run, busy, error } = useAction();
+  const submitted = (results.data?.students?.length ?? 0) > 0;
+  const editable = exam.class_id !== null;
+  const fmtDuration = (s: number | null) => (s === null || s === undefined ? "—" : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`);
+
   return (
-    <div className="grid cols-2">
-      <section className="card">
-        <h2>Résultats</h2>
-        {data.students.length === 0 ? <p className="muted">Aucune copie rendue.</p> : (
-          <table><thead><tr><th>Élève</th><th>Note</th><th /></tr></thead><tbody>
-            {data.students.map((s: any) => <tr key={s.student_id}><td>{s.full_name}</td><td>{s.score}/{s.max_score}</td><td>{s.overtime && <Badge kind="warn">Hors délai</Badge>} <Link href={`/mock-attempts/${s.attempt_id}`}>Copie</Link></td></tr>)}
-          </tbody></table>
-        )}
-        {data.not_taken.length > 0 && <p className="small muted mt">Pas encore passé : {data.not_taken.map((s: any) => s.full_name).join(", ")}</p>}
-      </section>
-      <section className="card">
-        <h2>Questions difficiles</h2>
-        <ul className="list small">
-          {data.per_question.map((q: any) => <li key={q.exercise_id}><div>{q.question}</div><div className="muted">{q.lesson_title} · réussite {pct(q.success_rate)}</div></li>)}
-        </ul>
+    <div className="stack">
+      <ErrorBox message={error} />
+      {notice && <Notice kind="success">{notice}</Notice>}
+      {exam.results_visibility === "manual" && (
+        <div className="alert info row between">
+          <span>{exam.results_released ? "Notes publiées : les élèves et leurs parents les voient." : "Notes non publiées : les élèves ne voient pas encore leur note."}</span>
+          {!exam.results_released && <button className="btn sm primary" disabled={busy} onClick={() => run(async () => { const r = await api<{ notified: number }>(`/mock-exams/${exam.id}/release`, { method: "POST" }); onChange({ ...exam, results_released: true }); setNotice(`Notes publiées : ${r.notified} élève(s) prévenu(s), ainsi que leurs parents.`); })}>Publier les notes</button>}
+        </div>
+      )}
+
+      {results.loading ? <Loading /> : results.data && (
+        <div className="grid cols-2">
+          <section className="card">
+            <div className="row between"><h2 style={{ margin: 0 }}>Résultats</h2>{results.data.average !== null && <span>Moyenne : <strong>{pct(results.data.average)}</strong></span>}</div>
+            {results.data.students.length === 0 ? <p className="muted">Aucune copie rendue.</p> : (
+              <div className="table-wrap"><table><thead><tr><th>Élève</th><th>Note</th><th>Tentatives</th><th>Durée</th><th /></tr></thead><tbody>
+                {results.data.students.map((s: any) => (
+                  <tr key={s.student_id}>
+                    <td>{s.full_name}</td><td>{s.score}/{s.max_score}</td><td>{s.attempts}</td><td>{fmtDuration(s.duration_seconds)}</td>
+                    <td>{s.overtime && <Badge kind="warn">Hors délai</Badge>} <Link href={`/mock-attempts/${s.attempt_id}`}>Copie</Link></td>
+                  </tr>
+                ))}
+              </tbody></table></div>
+            )}
+            {results.data.not_taken.length > 0 && <p className="small muted mt">Pas encore passé : {results.data.not_taken.map((s: any) => s.full_name).join(", ")}</p>}
+          </section>
+          <section className="card">
+            <h2>Questions difficiles</h2>
+            <ul className="list small">
+              {results.data.per_question.map((q: any) => <li key={q.exercise_id}><div><LatexText text={q.question} /></div><div className="muted">{q.lesson_title} · {q.points} pt · réussite {pct(q.success_rate)}</div></li>)}
+            </ul>
+          </section>
+        </div>
+      )}
+
+      {editable && (
+        <section className="card stack">
+          <h2 style={{ margin: 0 }}>Paramètres</h2>
+          <EvaluationSettingsFields value={settings} onChange={setSettings} showKind={false} />
+          <div><button className="btn primary" disabled={busy} onClick={() => run(async () => { onChange(await api(`/mock-exams/${exam.id}`, { method: "PATCH", body: settingsBody(settings, false) })); setNotice("Paramètres enregistrés."); })}>Enregistrer les paramètres</button></div>
+        </section>
+      )}
+
+      <section className="card stack">
+        <div className="row between">
+          <h2 style={{ margin: 0 }}>Sujet et barème</h2>
+          <span className="small muted">Questions figées : modifier une leçon ne change pas cette évaluation.</span>
+        </div>
+        <ol className="stack" style={{ paddingLeft: "1.2rem", margin: 0 }}>
+          {exam.questions.map((q: any) => (
+            <li key={q.exercise_id}>
+              <div className="row between" style={{ alignItems: "flex-start" }}>
+                <div className="grow"><LatexText text={q.question} /><div className="small muted">Bonne réponse : <LatexText text={expected(q)} /></div></div>
+                <label className="small row" style={{ flexWrap: "nowrap" }}>
+                  <input type="number" min={0.5} max={100} step={0.5} disabled={!editable || submitted} value={points[String(q.exercise_id)] ?? ""} onChange={(e) => setPoints({ ...points, [String(q.exercise_id)]: e.target.value })} style={{ width: 80 }} aria-label="Points" /> pt
+                </label>
+              </div>
+            </li>
+          ))}
+        </ol>
+        {editable && (submitted ? <p className="small muted">Des copies ont été rendues : le barème est verrouillé.</p> : (
+          <div><button className="btn" disabled={busy} onClick={() => run(async () => {
+            const body = Object.fromEntries(Object.entries(points).map(([k, v]) => [k, Number(v.replace(",", "."))]));
+            onChange(await api(`/mock-exams/${exam.id}/points`, { method: "PUT", body: { points: body } }));
+            setNotice("Barème enregistré.");
+          })}>Enregistrer le barème</button></div>
+        ))}
       </section>
     </div>
   );

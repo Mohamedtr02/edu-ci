@@ -1,9 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
+import EvaluationSettingsFields, { STATE_LABELS, defaultSettings, settingsBody } from "@/components/EvaluationSettings";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, PageHead } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { fmtDateTime } from "@/lib/format";
 import { useAction, useApi } from "@/lib/hooks";
 import type { Course, SchoolClass, Subject } from "@/lib/types";
 
@@ -15,16 +17,32 @@ export default function MockExamsPage() {
   const canCreate = user.role === "student" || user.role === "teacher";
   return (
     <>
-      <PageHead title="Examens blancs" subtitle="Des sujets chronométrés tirés de la banque de questions, avec correction et notions à revoir." actions={canCreate && <button className="btn primary" onClick={() => setCreating(true)}>+ Créer un examen blanc</button>} />
+      <PageHead
+        title="Évaluations"
+        subtitle="Interrogations, devoirs, examens blancs, évaluations de chapitre et entraînements : corrigés automatiquement."
+        actions={canCreate && <button className="btn primary" onClick={() => setCreating(true)}>{user.role === "teacher" ? "+ Créer une évaluation" : "+ M'entraîner"}</button>}
+      />
       <ErrorBox message={error} onRetry={reload} />
-      {loading && !data ? <Loading /> : data && data.length === 0 ? <Empty>Aucun examen blanc pour l&apos;instant.</Empty> : (
+      {loading && !data ? <Loading /> : data && data.length === 0 ? <Empty>Aucune évaluation pour l&apos;instant.</Empty> : (
         <div className="grid cols-2">
           {data?.map((e) => (
             <article className="card stack tight" key={e.id}>
-              <div className="row"><Badge>{e.subject_name}</Badge><Badge>{e.duration_minutes} min</Badge>{e.by_teacher && <Badge kind="warn">Enseignant</Badge>}</div>
+              <div className="row">
+                <Badge>{e.kind_label}</Badge><Badge>{e.subject_name}</Badge><Badge>{e.duration_minutes} min</Badge>
+                {e.by_teacher && <Badge kind={STATE_LABELS[e.state]?.kind}>{STATE_LABELS[e.state]?.label ?? e.state}</Badge>}
+              </div>
               <h2 style={{ margin: 0 }}><Link href={`/mock-exams/${e.id}`} style={{ color: "inherit" }}>{e.title}</Link></h2>
-              <p className="small muted">{e.question_count} questions</p>
-              {user.role === "student" && e.last_result && <p>Dernier résultat : <strong>{e.last_result.score}/{e.last_result.max_score}</strong> · <Link href={`/mock-attempts/${e.last_result.attempt_id}`}>Revoir</Link></p>}
+              <p className="small muted" style={{ margin: 0 }}>
+                {e.question_count} questions · {e.max_score} points
+                {e.closes_at && ` · à rendre avant le ${fmtDateTime(e.closes_at)}`}
+                {e.state === "a_venir" && e.opens_at && ` · ouvre le ${fmtDateTime(e.opens_at)}`}
+              </p>
+              {user.role === "student" && e.attempts_left !== null && e.attempts_left !== undefined && <span className="small muted">Tentative(s) restante(s) : {e.attempts_left}</span>}
+              {user.role === "student" && e.last_result && (
+                e.last_result.visible
+                  ? <p style={{ margin: 0 }}>Dernier résultat : <strong>{e.last_result.score}/{e.last_result.max_score}</strong> · <Link href={`/mock-attempts/${e.last_result.attempt_id}`}>Revoir</Link></p>
+                  : <p className="small muted" style={{ margin: 0 }}>Copie rendue · note pas encore disponible</p>
+              )}
             </article>
           ))}
         </div>
@@ -38,7 +56,8 @@ function CreateExam({ teacher, onClose, onCreated }: { teacher: boolean; onClose
   const { user } = useAuth();
   const subjects = useApi<Subject[]>("/subjects");
   const classes = useApi<SchoolClass[]>(teacher ? "/classes" : null);
-  const [f, setF] = useState({ subject_id: "", class_id: "", title: "", duration_minutes: "30", n_questions: "10", difficulty: "" });
+  const [f, setF] = useState({ subject_id: "", class_id: "", title: "", duration_minutes: "30", n_questions: "10", difficulty: "", points: "1" });
+  const [settings, setSettings] = useState(defaultSettings());
   const klass = classes.data?.find((c) => String(c.id) === f.class_id);
   const level = teacher ? klass?.level : user?.level ?? undefined;
   // Enseignant : examen dans sa matière uniquement (celle qu'il enseigne dans la classe choisie).
@@ -49,11 +68,16 @@ function CreateExam({ teacher, onClose, onCreated }: { teacher: boolean; onClose
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   return (
-    <Modal title="Créer un examen blanc" onClose={onClose}>
+    <Modal title={teacher ? "Créer une évaluation" : "Créer un entraînement"} onClose={onClose}>
       <form className="stack" onSubmit={(e) => {
         e.preventDefault();
         run(async () => {
-          await api("/mock-exams", { body: { subject_id: Number(subjectId), class_id: teacher ? Number(f.class_id) : undefined, title: f.title || undefined, duration_minutes: Number(f.duration_minutes), n_questions: Number(f.n_questions), difficulty: f.difficulty ? Number(f.difficulty) : undefined, course_ids: courseIds.length ? courseIds : undefined } });
+          await api("/mock-exams", { body: {
+            subject_id: Number(subjectId), class_id: teacher ? Number(f.class_id) : undefined, title: f.title || undefined,
+            duration_minutes: Number(f.duration_minutes), n_questions: Number(f.n_questions), difficulty: f.difficulty ? Number(f.difficulty) : undefined,
+            course_ids: courseIds.length ? courseIds : undefined, points: Number(f.points.replace(",", ".")) || 1,
+            ...(teacher ? settingsBody(settings) : { kind: "entrainement" }),
+          } });
           onCreated();
         });
       }}>
@@ -77,7 +101,9 @@ function CreateExam({ teacher, onClose, onCreated }: { teacher: boolean; onClose
           <Field label="Durée (min)">{(id) => <input id={id} type="number" min={5} max={240} value={f.duration_minutes} onChange={set("duration_minutes")} />}</Field>
           <Field label="Nombre de questions">{(id) => <input id={id} type="number" min={1} max={40} value={f.n_questions} onChange={set("n_questions")} />}</Field>
           <Field label="Difficulté">{(id) => <select id={id} value={f.difficulty} onChange={set("difficulty")}><option value="">Toutes</option><option value="1">Facile</option><option value="2">Moyenne</option><option value="3">Difficile</option></select>}</Field>
+          {teacher && <Field label="Points par question" hint="Modifiable question par question ensuite">{(id) => <input id={id} inputMode="decimal" value={f.points} onChange={set("points")} />}</Field>}
         </div>
+        {teacher && <EvaluationSettingsFields value={settings} onChange={setSettings} />}
         <button className="btn primary" disabled={busy || !subjectId}>Générer le sujet</button>
       </form>
     </Modal>

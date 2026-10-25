@@ -76,7 +76,7 @@ backend/app/
                  ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         105 tests (pytest)
+  tests/         116 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -155,6 +155,18 @@ fois** par l'IA depuis la *Banque d'exercices* (à l'unité ou par lot). Un indi
 signalé ; un humain relit, corrige et valide. Ensuite, les élèves les reçoivent **sans aucun appel à l'IA**, un niveau
 après l'autre, et leur utilisation est suivie. Si l'énoncé change, les indices repassent « à revoir ». L'aide
 personnalisée du tuteur n'est proposée qu'une fois les indices épuisés.
+
+### Évaluations
+
+Menu *Évaluations* : interrogation, devoir, examen blanc, évaluation de chapitre ou entraînement, créée par
+l'enseignant pour sa classe (questions tirées au hasard par chapitre et difficulté, ou choisies dans la banque
+d'exercices). Paramètres : dates d'ouverture et de fermeture (le sujet reste caché avant l'ouverture, le temps de
+composition s'arrête à la fermeture), nombre de tentatives, barème par question (modifiable tant qu'aucune copie n'est
+rendue), **visibilité de la note** (dès la copie rendue, après la fermeture, ou quand l'enseignant publie les notes — les
+parents sont alors prévenus) et **des corrections** (avec la note, après la fermeture, ou jamais), indices autorisés ou
+non (oui par défaut pour un entraînement, jamais la correction directe d'une question pendant l'épreuve). Les questions
+sont **figées à la création** : modifier ensuite une leçon ou un exercice ne change ni l'évaluation ni les notes déjà
+obtenues. Sont enregistrés : réponses, note, durée, date, tentatives, retards, notions à revoir.
 
 La compilation PDF passe par un service isolé (`services/latex-compiler`, moteur Tectonic en mode `--untrusted`) :
 

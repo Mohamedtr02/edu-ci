@@ -94,9 +94,13 @@ def student_progress(db: Session, student: User) -> dict:
         .order_by(MockExamAttempt.submitted_at.desc())
         .limit(5)
     ).all()
+    from app.services.evaluations import results_visible  # import local : évite une dépendance circulaire
+
+    # Une note encore masquée par l'enseignant n'apparaît ni à l'élève ni à ses parents.
     mock_exams = [
         {"attempt_id": a.id, "title": e.title, "score": a.score, "max_score": a.max_score, "date": a.submitted_at.isoformat()}
         for a, e in exam_rows
+        if results_visible(e)
     ]
     hints_used = db.scalar(select(func.count(HintUse.id)).where(HintUse.student_id == student.id))
     return {

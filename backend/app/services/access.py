@@ -55,10 +55,13 @@ def teacher_subject_in_class(db: Session, teacher_id: int, class_id: int) -> int
     return db.scalar(select(ClassTeacher.subject_id).where(ClassTeacher.class_id == class_id, ClassTeacher.teacher_id == teacher_id))
 
 
-def exercise_in_open_exam(db: Session, student_id: int, exercise_id: int) -> bool:
-    """Vrai si l'exercice fait partie d'un examen blanc en cours pour cet élève (réponses à ne pas révéler)."""
+def exercise_in_open_exam(db: Session, student_id: int, exercise_id: int, *, for_hints: bool = False) -> bool:
+    """Vrai si l'exercice fait partie d'une évaluation en cours pour cet élève (réponses à ne pas révéler).
+
+    for_hints : les indices restent permis pendant une évaluation qui les autorise (entraînement).
+    """
     rows = db.execute(
-        select(MockExamAttempt.started_at, MockExam.duration_minutes)
+        select(MockExamAttempt.started_at, MockExam.duration_minutes, MockExam.hints_allowed)
         .join(MockExam, MockExam.id == MockExamAttempt.exam_id)
         .join(MockExamQuestion, MockExamQuestion.exam_id == MockExam.id)
         .where(
@@ -68,7 +71,10 @@ def exercise_in_open_exam(db: Session, student_id: int, exercise_id: int) -> boo
         )
     ).all()
     now = utcnow()
-    return any(now < started + timedelta(minutes=minutes, seconds=EXAM_GRACE_SECONDS) for started, minutes in rows)
+    return any(
+        now < started + timedelta(minutes=minutes, seconds=EXAM_GRACE_SECONDS) and not (for_hints and hints_allowed)
+        for started, minutes, hints_allowed in rows
+    )
 
 
 def can_view_student(db: Session, user: User, student_id: int) -> bool:
