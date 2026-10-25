@@ -7,6 +7,7 @@ gratuite de Render) ; l'éditeur interroge son état.
 import base64
 import logging
 import re
+import time
 from datetime import timedelta
 
 import httpx
@@ -23,6 +24,8 @@ from app.services.lesson_files import text_includes
 
 log = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=10)
+UNAVAILABLE = (502, 503, 504)
+RETRIES, RETRY_DELAY = 2, 20  # secondes ; le réveil d'un service gratuit prend environ une minute
 # Lignes du préambule reprises pour compiler les figures TikZ seules (couleurs, macros, bibliothèques).
 PREAMBLE_KEEP = re.compile(r"^\s*\\(usepackage|usetikzlibrary|newcommand|renewcommand|definecolor|DeclareMathOperator|tikzset|pgfplotsset)\b")
 
@@ -72,12 +75,22 @@ def run_build(build_id: int, src: str, assets: dict[str, int]) -> None:
             "figure_preamble": figure_preamble(src),
         }
         try:
-            r = httpx.post(
-                f"{settings.compiler_url.rstrip('/')}/compile", json=payload,
-                headers={"X-Compiler-Token": settings.compiler_token}, timeout=420,
-            )
+            for attempt in range(RETRIES + 1):
+                r = httpx.post(
+                    f"{settings.compiler_url.rstrip('/')}/compile", json=payload,
+                    headers={"X-Compiler-Token": settings.compiler_token}, timeout=420,
+                )
+                # 502/503/504 : page d'erreur de l'hébergeur (service en démarrage ou redémarré), pas du compilateur.
+                if r.status_code not in UNAVAILABLE or attempt == RETRIES:
+                    break
+                time.sleep(RETRY_DELAY)
+            if r.status_code in UNAVAILABLE:
+                raise RuntimeError(
+                    f"Service de compilation momentanément indisponible (erreur {r.status_code} de l'hébergeur) : il démarre "
+                    "ou vient de redémarrer, par exemple faute de mémoire sur l'offre gratuite. Réessaie dans une minute."
+                )
             if r.status_code != 200:
-                detail = r.json().get("detail") if r.headers.get("content-type", "").startswith("application/json") else r.text[:200]
+                detail = r.json().get("detail") if r.headers.get("content-type", "").startswith("application/json") else "réponse inattendue"
                 raise RuntimeError(f"Service de compilation : erreur {r.status_code} ({detail})")
             out = r.json()
             build.status = "ready" if out.get("ok") else "error"

@@ -323,3 +323,38 @@ def test_revision_uses_visible_exam_results_and_upcoming_evaluations(seeded, mak
     assert any(r.startswith("évaluation « Interro » le ") for r in item["reasons"])
     # le parent qui suit l'élève voit les mêmes recommandations ; un inconnu non
     assert make_user("parent").get(f"/revision?student_id={student.id}").status_code in (403, 404)
+
+
+# --- Service de compilation indisponible -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("statuses, expected", [([502, 200], "ready"), ([502, 503, 502], "error")])
+def test_compiler_unavailable_is_retried_then_explained(seeded, make_admin, monkeypatch, db, statuses, expected):
+    import httpx
+
+    import app.services.latex_build as lb
+    from app.models import LatexBuild
+
+    admin = make_admin()
+    lid = library_lesson(admin, validate=False)
+    monkeypatch.setattr(lb.settings, "compiler_url", "https://compilateur.example")
+    monkeypatch.setattr(lb.settings, "compiler_token", "jeton")
+    monkeypatch.setattr(lb.time, "sleep", lambda s: None)
+    queue = list(statuses)
+
+    def fake_post(url, **kw):
+        code = queue.pop(0)
+        if code == 200:
+            return httpx.Response(200, json={"ok": True, "pdf_b64": "JVBERi0=", "errors": [], "log": "", "figures": [], "seconds": 1.0})
+        return httpx.Response(code, text="<!DOCTYPE html><html><title>502</title><style>@font-face {}</style></html>", headers={"content-type": "text/html"})
+
+    monkeypatch.setattr(lb.httpx, "post", fake_post)
+    build = lb.request_build(db, lid, LESSON, {})
+    db.commit()
+    lb.run_build(build.id, LESSON, {})
+    db.expire_all()
+    build = db.get(LatexBuild, build.id)
+    assert build.status == expected and queue == []
+    if expected == "error":
+        message = build.errors[0]["message"]
+        assert "momentanément indisponible" in message and "Réessaie dans une minute" in message and "<html" not in message
