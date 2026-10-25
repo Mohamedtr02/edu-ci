@@ -29,8 +29,8 @@ function Illustrations({ items }: { items?: Illustration[] }) {
   return (
     <div className="row" style={{ marginTop: 8, alignItems: "flex-start" }}>
       {items.map((ill) => (
-        <figure key={ill.url} className="lx-figure" style={{ maxWidth: 260 }}>
-          <img src={ill.url} alt={ill.alt || ill.caption || ill.label} style={{ maxHeight: 200 }} />
+        <figure key={ill.url} className="lx-figure" style={{ maxWidth: "min(260px, 100%)" }}>
+          <img src={ill.url} alt={ill.alt || ill.caption || ill.label} style={{ maxHeight: 200, maxWidth: "100%" }} />
           <figcaption><strong>{ill.label}</strong>{ill.caption ? ` — ${ill.caption}` : ""} <span className="muted">({ill.lesson_title})</span></figcaption>
         </figure>
       ))}
@@ -145,15 +145,15 @@ export default function TutorChat({
         <div ref={bottom} />
       </div>
       <ErrorBox message={error} />
-      <form className="row" onSubmit={send} style={{ flexWrap: "nowrap" }}>
-        <input aria-label="Ton message" value={text} onChange={(e) => setText(e.target.value)} placeholder={dictation.listening ? "Je t'écoute…" : placeholder} maxLength={2000} />
+      <form className="chat-composer" onSubmit={send}>
+        <input aria-label="Ton message" enterKeyHint="send" value={text} onChange={(e) => setText(e.target.value)} placeholder={dictation.listening ? "Je t'écoute…" : placeholder} maxLength={2000} />
         {dictation.supported && (
           <button type="button" className={`btn ${dictation.listening ? "accent" : ""}`} onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
             aria-label={dictation.listening ? "Arrêter la dictée" : "Dicter ma question"} title="Dicter ma question">
             {dictation.listening ? "■" : "🎤"}
           </button>
         )}
-        <button className="btn primary" disabled={busy || !text.trim()}>Envoyer</button>
+        <button className="btn primary" disabled={busy || !text.trim()} aria-label="Envoyer"><span className="chat-send-label">Envoyer</span><span className="chat-send-icon" aria-hidden>➤</span></button>
       </form>
       {dictation.error && <span className="small" style={{ color: "var(--danger)" }}>{dictation.error}</span>}
       {remaining !== null && <span className="small muted">{remaining} message(s) restant(s) aujourd&apos;hui</span>}
