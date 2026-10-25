@@ -50,6 +50,28 @@ PRELOADED_PACKAGES = CLASS_PACKAGES | {
     "fancyhdr", "lastpage", "stmaryrd", "esvect", "mathtools", "amsthm", "multirow", "colortbl", "xlop", "icomma", "ulem",
     "inputenc", "fontenc",  # noyau LaTeX
 }
+FIGURE_IN_BLOC_RE = re.compile(r"\\begin\s*\{tikzpicture\}|\\includegraphics")
+
+
+def _bloc_text(b: dict) -> str:
+    """Texte d'un élément de bloc illustré (les figures n'en ont pas, sauf leur légende)."""
+    if b["type"] == "paragraph":
+        return b["content"]
+    if b["type"] == "bloc":
+        return f"{b['label']} : {b['content']}"
+    if b["type"] == "heading":
+        return b["text"]
+    return ""
+
+
+def iter_blocks(blocks: list, top: int | None = None):
+    """(indice du bloc de premier niveau, bloc) pour tous les blocs, y compris ceux placés dans un bloc illustré."""
+    for j, b in enumerate(blocks):
+        index = j if top is None else top
+        yield index, b
+        yield from iter_blocks(b.get("items") or [], index)
+
+
 USEPACKAGE_RE = re.compile(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^{}]+)\}")
 
 
@@ -366,10 +388,25 @@ class _Parser:
             opt = read_group(s, inner_start, "[", "]")
             if opt and s[inner_start:opt[1]].strip().startswith("["):
                 title, inner_start = opt[0].strip(), opt[1]
-            blocks.append({
+            bloc = {
                 "type": "bloc", "kind": name, "label": BLOCK_KINDS[name], "title": title,
                 "content": LAYOUT_RE.sub("", s[inner_start:inner_end]).strip(), "line": self.line(at),
-            })
+            }
+            if FIGURE_IN_BLOC_RE.search(s, inner_start, inner_end):
+                # Figure dans le bloc (exemple illustré, définition avec schéma) : le bloc garde son texte seul
+                # (recherche, tuteur) et reçoit ses éléments dans l'ordre, figures comprises, pour l'affichage.
+                q_index = self.q_index
+                items = []
+                for item in self.parse_body(inner_start, inner_end):
+                    if item["type"] in QUESTION_TYPES:
+                        self.result.warnings.append({"line": item["line"], "level": "warning",
+                                                     "message": "Question placée dans un bloc illustré : sors-la du bloc pour qu'elle soit corrigée automatiquement."})
+                    else:
+                        items.append(item)
+                self.q_index = q_index  # les numéros des questions (et donc leurs exercices) ne changent pas
+                bloc["items"] = items
+                bloc["content"] = "\n\n".join(_bloc_text(i) for i in items if _bloc_text(i))
+            blocks.append(bloc)
         elif name in QUESTION_ENVS:
             blocks.append(self.question_block(name, at, inner_start, inner_end))
         elif name == "tikzpicture":

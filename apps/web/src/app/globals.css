@@ -151,7 +151,8 @@ th, td { text-align: left; padding: 0.55rem 0.5rem; border-bottom: 1px solid var
 th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
 .table-wrap { overflow-x: auto; }
 
-.tabs { display: flex; gap: 0.3rem; overflow-x: auto; border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+.tabs { display: flex; gap: 0.3rem; overflow-x: auto; border-bottom: 1px solid var(--line); margin-bottom: 1rem; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; } /* défilement au doigt ou à la molette, sans barre */
 .tabs button { background: none; border: 0; padding: 0.6rem 0.9rem; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; border-bottom: 3px solid transparent; white-space: nowrap; }
 .tabs button[aria-selected="true"] { color: var(--primary); border-bottom-color: var(--primary); }
 
@@ -231,6 +232,8 @@ th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-s
 .lx-p { margin: 0 0 0.5rem; }
 .lx-par > .lx-p:last-child { margin-bottom: 0; }
 .lx-bloc { border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; padding: 0.7rem 0.9rem; background: var(--surface); }
+.lx-bloc-items { display: flex; flex-direction: column; gap: 0.6rem; }
+.lx-bloc-items .lx-figure { margin: 0.3rem auto; }
 .lx-bloc-title { font-weight: 800; margin-bottom: 0.3rem; }
 .lx-definition { border-left-color: #0b6b3a; background: color-mix(in srgb, #0b6b3a 6%, var(--surface)); }
 .lx-propriete, .lx-theoreme { border-left-color: #2b4f9e; background: color-mix(in srgb, #2b4f9e 5%, var(--surface)); }

@@ -71,6 +71,73 @@ def test_tutor_prompt_explains_figures_from_their_code():
     assert "variations de f(x) : +∞ ↘ -1 ↗ +∞" in system and "Tu ne vois pas les images" in system
 
 
+APPLICATIONS = r"""\documentclass{educi}
+\lecon{Applications}
+\begin{document}
+\begin{qcm}{Avant}
+  \bonne{a} \mauvaise{b}
+\end{qcm}
+\begin{exemple}
+On définit : $f(1)=a$, $f(2)=b$, $f(3)=c$.
+
+Cette correspondance est une application.
+
+\begin{center}
+\begin{tikzpicture}[>=Stealth, every node/.style={font=\small}]
+  \draw[thick] (0,0) ellipse (0.85 and 2);
+  \draw[thick] (4,0) ellipse (0.85 and 2);
+  \node at (0,2.3) {$E$}; \node at (4,2.3) {$F$};
+  \node (e1) at (0,1.2) {$1$}; \node (f1) at (4,1.35) {$a$};
+  \draw[->,thick,blue] (e1) -- (f1);
+\end{tikzpicture}
+\end{center}
+
+L'élément $d$ ne possède aucun antécédent.
+\end{exemple}
+\begin{exemple}
+Soient $a, b \in [0;+\infty[$. L'application est injective.
+
+\begin{tikzpicture}
+\begin{axis}[axis lines=middle, xmin=0, xmax=8, samples=150]
+\addplot[blue, thick, domain=0:8] {sqrt(x+1)};
+\end{axis}
+\end{tikzpicture}
+
+La courbe est strictement croissante.
+\begin{vraifaux}{Dans le bloc}{vrai}
+\end{vraifaux}
+\end{exemple}
+\begin{qcm}{Après}
+  \bonne{a} \mauvaise{b}
+\end{qcm}
+\end{document}
+"""
+
+
+def test_figures_inside_blocks_are_figures():
+    """Une figure placée dans un exemple ou une définition s'affiche comme figure, pas comme code TikZ."""
+    from app.services.latex_lesson import iter_blocks
+
+    parsed = parse_lesson(APPLICATIONS)
+    blocs = [b for b in parsed.blocks if b["type"] == "bloc"]
+    assert len(blocs) == 2 and len(parsed.figure_sources) == 2
+    first, second = blocs
+    assert [i["type"] for i in first["items"]] == ["paragraph", "paragraph", "tikz", "paragraph"]
+    assert first["items"][2]["figure"] == 0 and figure_summary(first["items"][2]["source"]).startswith("étiquettes : E, F, 1, a")
+    # le texte du bloc (recherche, tuteur, indices) ne contient plus le code de la figure
+    assert "tikzpicture" not in first["content"] and "ellipse" not in first["content"]
+    assert "Cette correspondance est une application." in first["content"] and "antécédent" in first["content"]
+    assert [i["type"] for i in second["items"]] == ["paragraph", "tikz", "paragraph"]
+    assert figure_summary(second["items"][1]["source"]) == "courbe de y = sqrt(x+1) sur [0 ; 8]"
+    # une question dans un bloc illustré est signalée et ne décale pas les numéros des autres questions
+    assert [q["key"] for q in parsed.questions] == ["q1", "q2"]
+    assert any("Question placée dans un bloc illustré" in w["message"] for w in parsed.warnings)
+    assert [b["type"] for _, b in iter_blocks(parsed.blocks)].count("tikz") == 2
+    # sans figure, un bloc reste tel quel (pas d'éléments)
+    plain = parse_lesson("\\documentclass{educi}\n\\lecon{x}\n\\begin{document}\n\\begin{definition}\nTexte $x$.\n\\end{definition}\n\\end{document}\n")
+    assert "items" not in plain.blocks[0] and plain.blocks[0]["content"] == "Texte $x$."
+
+
 def test_tutor_shows_matching_tables(seeded, make_admin, make_user, monkeypatch):
     """Une question sur le « tableau de variations » retrouve la figure grâce à son contenu, même sans légende."""
     import app.services.tutor_retrieval as tr

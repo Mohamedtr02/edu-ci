@@ -28,7 +28,7 @@ from app.services.access import teacher_class_ids, teacher_subject_in_class
 from app.services import blob_storage
 from app.services.latex_build import build_out, compiler_enabled, request_build, run_build
 from app.services.lesson_files import copy_asset, is_text, read_project, store_asset, text_includes
-from app.services.latex_lesson import parse_lesson, public_blocks, source_hash, template
+from app.services.latex_lesson import iter_blocks, parse_lesson, public_blocks, source_hash, template
 from app.services.lessons import (
     active_assets,
     can_edit,
@@ -239,7 +239,7 @@ def preview(data: PreviewIn, user: User = Depends(staff), db: Session = Depends(
             assets = active_assets(db, lesson.id)
             includes = text_includes(db, lesson.id)
     parsed = parse_lesson(data.source, set(assets), includes)
-    for b in parsed.blocks:
+    for _, b in iter_blocks(parsed.blocks):
         if b["type"] == "image":
             b["asset_id"] = assets.get(b["path"])
     return {"meta": parsed.meta, "blocks": parsed.blocks, "warnings": parsed.warnings}
@@ -542,7 +542,7 @@ def lesson_view(db: Session, user: User, lesson: Lesson, version: LessonVersion)
     staff_view = user.role in ("teacher", "admin")
     blocks = public_blocks(version.blocks, reveal_answers=staff_view)
     ids = exercise_ids_by_key(db, lesson.id) if version.id == lesson.current_version_id else {}
-    for b in blocks:
+    for _, b in iter_blocks(blocks):
         if b["type"] in ("qcm", "vraifaux", "numerique", "courte"):
             b["exercise_id"] = ids.get(b["key"])
         elif b["type"] == "image":

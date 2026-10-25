@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import LEVELS
 from app.models import ClassMembership, Course, LatexBuild, Lesson, LessonAsset, LessonVersion, Publication, Subject, User
-from app.services.latex_lesson import figure_summary
+from app.services.latex_lesson import figure_summary, iter_blocks
 from app.services.lessons import visible_version
 from app.services.retrieval import normalize, search
 
@@ -188,7 +188,7 @@ def lesson_illustrations(db: Session, c: _Candidate, sources: list[TutorSource],
     chosen = {int(s.ref.split(":")[1]) for s in sources if s.ref.startswith(f"v{c.version.id}:")}
     build = db.scalar(select(LatexBuild).where(LatexBuild.lesson_id == c.lesson.id, LatexBuild.source_hash == c.version.source_hash, LatexBuild.status == "ready"))
     found = []
-    for j, b in enumerate(c.version.blocks):
+    for j, b in iter_blocks(c.version.blocks):  # figures placées dans un bloc comprises
         if b["type"] not in ("image", "tikz"):
             continue
         description = summary = ""

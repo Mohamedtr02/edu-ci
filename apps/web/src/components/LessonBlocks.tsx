@@ -10,7 +10,7 @@ import { Badge, ErrorBox } from "./ui";
 export type Block =
   | { type: "heading"; level: number; text: string; line: number }
   | { type: "paragraph"; content: string; line: number }
-  | { type: "bloc"; kind: string; label: string; title: string | null; content: string; line: number }
+  | { type: "bloc"; kind: string; label: string; title: string | null; content: string; line: number; items?: Block[] }
   | Question
   | { type: "tikz"; figure: number; source: string; caption: string | null; line: number }
   | { type: "image"; path: string; width: string | null; caption: string | null; asset_id?: number | null; alt?: string; line: number }
@@ -130,7 +130,7 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
   return (
     <MacrosContext.Provider value={macros}>
       <div className="lx">
-        {blocks.map((b, n) => {
+        {blocks.map(function render(b: Block, n: number): React.ReactNode {
           switch (b.type) {
             case "heading": {
               const H = b.level === 1 ? "h2" : "h3";
@@ -142,7 +142,7 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
               return (
                 <section key={n} className={`lx-bloc lx-${b.kind}`} {...clickable(b.line)}>
                   <div className="lx-bloc-title">{b.label}{b.title && <> — <LatexText text={b.title} /></>}</div>
-                  <LatexText text={b.content} block />
+                  {b.items ? <div className="lx-bloc-items">{b.items.map(render)}</div> : <LatexText text={b.content} block />}
                 </section>
               );
             case "qcm":
