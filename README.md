@@ -74,9 +74,11 @@ backend/app/
   api/v1/        routes (auth, catalog, assignments, planning, mock_exams, classes, links, ai, official, admin…)
   services/      règles métier : planner (moteur de planning), preparation (parcours J-5→J), progress, access,
                  ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
+                 ai_authoring (exercices et import de documents par l'IA), exam_pdf (évaluation imprimable),
+                 revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         127 tests (pytest)
+  tests/         137 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -168,6 +170,34 @@ non (oui par défaut pour un entraînement, jamais la correction directe d'une q
 sont **figées à la création** : modifier ensuite une leçon ou un exercice ne change ni l'évaluation ni les notes déjà
 obtenues. Sont enregistrés : réponses, note, durée, date, tentatives, retards, notions à revoir.
 
+**Version papier** : l'enseignant télécharge le **sujet** (en-tête nom et classe, barème, cases à cocher, lignes de
+réponse) et le **corrigé** (réponses et corrections) en PDF, compilés par le service LaTeX ci-dessous. Le corrigé
+n'est accessible qu'à l'auteur de l'évaluation et à l'administrateur.
+
+### Rédaction assistée par l'IA (onglet *IA* de l'éditeur)
+
+- **Générer des exercices** à partir du contenu de la leçon : nombre (10 au plus), types (QCM, vrai/faux, réponse
+  numérique, réponse courte), difficulté, consignes. L'IA écrit des questions LaTeX educi avec indice et correction ;
+  la plateforme les relit aussitôt et signale les questions inutilisables. Rien n'est enregistré : l'auteur relit puis
+  insère les questions dans la leçon (Ctrl+Z pour annuler).
+- **Convertir un document en leçon** : PDF contenant du texte, Word ou texte (fichier envoyé, ou document déjà déposé
+  pour l'administrateur). L'IA recopie fidèlement le cours en LaTeX educi ; un exercice dont le corrigé figure dans le
+  document devient une question corrigée automatiquement, les autres restent en texte ; les figures sont signalées
+  `% FIGURE` à refaire. Au-delà de 60 000 caractères (environ 25 pages), seul le début est converti.
+- Chaque demande est **un seul appel**, compté dans le suivi des coûts et bloqué si le budget mensuel est atteint ; une
+  conversion déjà faite (même document, même modèle) est reprise du cache sans nouvel appel.
+
+### Révisions conseillées et fonctions orales
+
+Le tableau de bord de l'élève propose les leçons à revoir en priorité, **avec la raison** : exercices dont la dernière
+réponse est fausse, réussis seulement avec des indices, erreurs aux évaluations (seulement si la note est déjà visible),
+évaluation de classe à venir sur le chapitre, leçon non pratiquée depuis 3 semaines. Calcul sans IA (`GET /revision`,
+aussi pour les parents et enseignants qui suivent l'élève).
+
+Oral, gratuit et sans serveur (synthèse et reconnaissance vocales du navigateur) : bouton **Écouter** sur les leçons et
+les réponses du tuteur (formules simples lues en français : « x au carré », « a sur b »…), **dictée** de la question au
+tuteur (micro, Chrome et Edge, Android compris ; non disponible sur certains navigateurs comme Firefox).
+
 La compilation PDF passe par un service isolé (`services/latex-compiler`, moteur Tectonic en mode `--untrusted`) :
 
 ```powershell
@@ -210,6 +240,8 @@ Les fichiers déjà enregistrés en base restent lisibles (pas de migration auto
 3. dans la leçon trouvée, seulement les 2 ou 3 blocs utiles selon le mode (définition, méthode, exemple…) ;
 4. en dernier recours (et en complément pour une correction ou une préparation d'examen) : les documents déposés,
    par mots-clés, puis par le sens (embeddings) **seulement** si les mots-clés ne suffisent pas.
+   Les vecteurs sont gardés en mémoire après la première lecture : la recherche par le sens reste rapide jusqu'à
+   plusieurs dizaines de milliers de passages, sans extension PostgreSQL (pgvector ne serait utile qu'au-delà).
 
 Le modèle ne reçoit que ces extraits, jamais un cours entier, avec un historique condensé (6 derniers messages). Chaque
 réponse affiche ses sources (leçon, section, lien, origine). Sans cours correspondant, la réponse est signalée

@@ -20,6 +20,7 @@ from app.models import (
 )
 from app.services.access import accepted_children_ids, resolve_student, teacher_class_ids, teacher_subject_in_class
 from app.services.progress import student_progress, upcoming_assignments_for
+from app.services.revision import recommendations
 
 router = APIRouter(tags=["tableaux de bord"])
 
@@ -30,6 +31,13 @@ LEVEL_EXAMS = {"3e": "BEPC", "Tle": "BAC"}
 def progress(student_id: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     student = resolve_student(db, user, student_id)
     return student_progress(db, student)
+
+
+@router.get("/revision")
+def revision(student_id: int | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Leçons à revoir en priorité (élève, ou parent et enseignant qui le suivent)."""
+    student = resolve_student(db, user, student_id)
+    return {"items": recommendations(db, student)}
 
 
 def _assignment_brief(db: Session, a: Assignment, student_id: int) -> dict:
@@ -82,6 +90,7 @@ def dashboard_student(student: User = Depends(require_roles("student")), db: Ses
         "official_exams": official,
         "unread_notifications": db.scalar(select(func.count(Notification.id)).where(Notification.user_id == student.id, Notification.read.is_(False))),
         "progress": student_progress(db, student),
+        "revision": recommendations(db, student),
     }
 
 

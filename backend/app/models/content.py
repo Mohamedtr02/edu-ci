@@ -107,7 +107,9 @@ class LatexBuild(Base):
     __table_args__ = (UniqueConstraint("lesson_id", "source_hash"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
+    # Leçon compilée, ou évaluation imprimée (sujet ou corrigé) : l'un des deux.
+    lesson_id: Mapped[int | None] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), nullable=True, index=True)
+    exam_id: Mapped[int | None] = mapped_column(ForeignKey("mock_exams.id", ondelete="CASCADE"), nullable=True, index=True)
     source_hash: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | ready | error
     errors: Mapped[list] = mapped_column(JSON, default=list)  # [{line, message}]

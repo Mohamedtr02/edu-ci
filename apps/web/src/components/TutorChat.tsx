@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "@/lib/api";
+import { SpeakButton, useDictation } from "@/lib/speech";
 import type { Source } from "@/lib/types";
 import RichText from "./RichText";
 import { ErrorBox } from "./ui";
@@ -81,6 +82,7 @@ export default function TutorChat({
   const [error, setError] = useState<string | null>(null);
   const [remaining, setRemaining] = useState<number | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const dictation = useDictation((spoken) => setText((t) => (t ? `${t} ${spoken}` : spoken)));
 
   useEffect(() => {
     if (conversationId) {
@@ -136,6 +138,7 @@ export default function TutorChat({
             {m.role === "assistant" ? <RichText text={m.content} /> : m.content}
             {m.role === "assistant" && <Illustrations items={m.illustrations} />}
             {m.role === "assistant" && <Sources sources={m.sources} general={m.general} />}
+            {m.role === "assistant" && <div style={{ marginTop: 4 }}><SpeakButton text={m.content} /></div>}
           </div>
         ))}
         {busy && <div className="bubble assistant muted">Le tuteur réfléchit…</div>}
@@ -143,9 +146,16 @@ export default function TutorChat({
       </div>
       <ErrorBox message={error} />
       <form className="row" onSubmit={send} style={{ flexWrap: "nowrap" }}>
-        <input aria-label="Ton message" value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} maxLength={2000} />
+        <input aria-label="Ton message" value={text} onChange={(e) => setText(e.target.value)} placeholder={dictation.listening ? "Je t'écoute…" : placeholder} maxLength={2000} />
+        {dictation.supported && (
+          <button type="button" className={`btn ${dictation.listening ? "accent" : ""}`} onClick={() => (dictation.listening ? dictation.stop() : dictation.start())}
+            aria-label={dictation.listening ? "Arrêter la dictée" : "Dicter ma question"} title="Dicter ma question">
+            {dictation.listening ? "■" : "🎤"}
+          </button>
+        )}
         <button className="btn primary" disabled={busy || !text.trim()}>Envoyer</button>
       </form>
+      {dictation.error && <span className="small" style={{ color: "var(--danger)" }}>{dictation.error}</span>}
       {remaining !== null && <span className="small muted">{remaining} message(s) restant(s) aujourd&apos;hui</span>}
     </div>
   );

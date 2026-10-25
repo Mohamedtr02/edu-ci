@@ -23,6 +23,28 @@ export default function DashboardPage() {
   );
 }
 
+const ACTION_LABELS: Record<string, string> = { refaire: "Refaire les exercices", relire: "Relire la leçon", preparer: "Préparer" };
+
+/** Leçons à revoir en priorité, avec la raison (calculé à partir des résultats, sans IA). */
+function RevisionCard({ items }: { items: any[] }) {
+  return (
+    <section className="card">
+      <h2>Révisions conseillées</h2>
+      <ul className="list">
+        {items.map((r) => (
+          <li key={r.lesson_id} className="row between">
+            <div>
+              <strong>{r.lesson_title}</strong> <span className="small muted">· {r.subject_name} · {r.course_title}</span>
+              <div className="small muted">{r.reasons.join(" · ")}</div>
+            </div>
+            <Link className="btn sm" href={`/lessons/${r.lesson_id}`}>{ACTION_LABELS[r.action] ?? "Ouvrir"}</Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function StudentDashboard() {
   const { data, error, loading, reload } = useApi<any>("/dashboard/student");
   const { run, busy } = useAction();
@@ -57,6 +79,8 @@ function StudentDashboard() {
           <Link href="/notifications" className="small">Voir</Link>
         </div>
       </div>
+
+      {data.revision?.length > 0 && <RevisionCard items={data.revision} />}
 
       <div className="grid cols-2">
         <section className="card">
@@ -145,16 +169,6 @@ function StudentDashboard() {
                 </li>
               ))}
             </ul>
-          )}
-          {p.weak_lessons.length > 0 && (
-            <div className="mt">
-              <h3>À revoir</h3>
-              <ul className="list small">
-                {p.weak_lessons.slice(0, 3).map((w: any) => (
-                  <li key={w.lesson_id}><Link href={`/lessons/${w.lesson_id}`}>{w.lesson_title}</Link> <span className="muted">· {w.errors} erreur(s)</span></li>
-                ))}
-              </ul>
-            </div>
           )}
         </section>
       </div>

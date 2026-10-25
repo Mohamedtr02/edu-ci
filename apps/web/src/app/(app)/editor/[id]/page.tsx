@@ -21,7 +21,7 @@ interface EditData {
   versions: Version[];
   build: Build | null;
 }
-type Tab = "apercu" | "pdf" | "fichiers" | "versions";
+type Tab = "apercu" | "pdf" | "fichiers" | "ia" | "versions";
 
 const SNIPPETS: [string, string][] = [
   ["Section", "\\section{Titre}\n"],
@@ -177,6 +177,7 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
               { id: "apercu", label: `Aperçu${warnings.length ? ` (${warnings.length})` : ""}` },
               { id: "pdf", label: "PDF" },
               { id: "fichiers", label: `Fichiers (${assets.length})` },
+              { id: "ia", label: "IA" },
               { id: "versions", label: `Versions (${versions.length})` },
             ]}
           />
@@ -207,6 +208,26 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
               setAssets={setAssets}
               onInsert={(s) => editor.current?.insert(s)}
               onImported={(src) => { editor.current?.setValue(src); setSource(src); setNotice("Projet importé : vérifie l'aperçu puis crée une version."); }}
+            />
+          )}
+          {tab === "ia" && (
+            <AiTab
+              lessonId={lessonId}
+              isAdmin={isAdmin}
+              source={source}
+              onInsert={(snippet) => {
+                const at = source.lastIndexOf("\\end{document}");
+                const next = at < 0 ? `${source}\n${snippet}` : `${source.slice(0, at)}${snippet}\n${source.slice(at)}`;
+                editor.current?.setValue(next);
+                setSource(next);
+                setNotice("Questions insérées à la fin de la leçon (Ctrl+Z pour annuler). Relis-les avant de créer une version.");
+              }}
+              onReplace={(src) => {
+                editor.current?.setValue(src);
+                setSource(src);
+                setNotice("Leçon convertie par l'IA (Ctrl+Z pour revenir au texte précédent). Compare avec le document d'origine avant de valider.");
+                setTab("apercu");
+              }}
             />
           )}
           {tab === "versions" && (
@@ -417,5 +438,123 @@ function PublishModal({ lessonId, subjectId, onClose, onDone }: { lessonId: numb
         })}>Publier</button>
       </div>
     </Modal>
+  );
+}
+
+type AiDraft = { latex: string; warnings: { line: number | null; message: string; level: string }[]; questions: number; cached: boolean; truncated: boolean };
+const QUESTION_TYPES: [string, string][] = [["qcm", "QCM"], ["vraifaux", "Vrai / faux"], ["numerique", "Réponse numérique"], ["courte", "Réponse courte"]];
+
+function AiWarnings({ warnings }: { warnings: AiDraft["warnings"] }) {
+  if (!warnings.length) return null;
+  return <ul style={{ margin: "0.3rem 0 0", paddingLeft: "1.1rem" }}>{warnings.map((w, i) => <li key={i}>{w.line ? `Ligne ${w.line} : ` : ""}{w.message}</li>)}</ul>;
+}
+
+function AiTab({ lessonId, isAdmin, source, onInsert, onReplace }: {
+  lessonId: number; isAdmin: boolean; source: string; onInsert: (s: string) => void; onReplace: (s: string) => void;
+}) {
+  const [count, setCount] = useState(5);
+  const [types, setTypes] = useState<string[]>(["qcm", "numerique"]);
+  const [difficulty, setDifficulty] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [draft, setDraft] = useState<AiDraft | null>(null);
+  const [converted, setConverted] = useState<AiDraft | null>(null);
+  const [documentId, setDocumentId] = useState("");
+  const [documents, setDocuments] = useState<{ id: number; title: string; kind_label: string; status: string }[]>([]);
+  const { run, busy, error } = useAction();
+
+  useEffect(() => {
+    if (isAdmin) api<typeof documents>("/documents").then(setDocuments).catch(() => {});
+  }, [isAdmin]);
+
+  const convert = (form: FormData, label: string) => {
+    if (!window.confirm(`Convertir « ${label} » en leçon ? Le contenu actuel de l'éditeur sera remplacé (Ctrl+Z pour revenir en arrière).`)) return;
+    run(async () => {
+      const r = await api<AiDraft>(`/lessons/${lessonId}/ai/import-document`, { form });
+      setConverted(r);
+      onReplace(r.latex);
+    });
+  };
+  const ready = documents.filter((d) => d.status === "ready");
+
+  return (
+    <div className="stack">
+      <ErrorBox message={error} />
+      <p className="small muted">Chaque demande est un appel payant au fournisseur d&apos;IA choisi par l&apos;administrateur (compté dans le budget). Rien n&apos;est publié : tu relis et corriges avant de créer une version.</p>
+
+      <section className="card flat stack tight">
+        <strong>Générer des exercices à partir de la leçon</strong>
+        <div className="row">
+          <Field label="Nombre">{(fid) => <input id={fid} type="number" min={1} max={10} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80 }} />}</Field>
+          <Field label="Difficulté">{(fid) => (
+            <select id={fid} value={difficulty} onChange={(e) => setDifficulty(e.target.value)}>
+              <option value="">Variée</option>
+              <option value="1">1 - application directe</option>
+              <option value="2">2 - raisonnement</option>
+              <option value="3">3 - approfondissement</option>
+            </select>
+          )}</Field>
+        </div>
+        <div className="row">
+          {QUESTION_TYPES.map(([id, label]) => (
+            <label key={id} className="row small" style={{ gap: 4 }}>
+              <input type="checkbox" checked={types.includes(id)} onChange={(e) => setTypes(e.target.checked ? [...types, id] : types.filter((t) => t !== id))} /> {label}
+            </label>
+          ))}
+        </div>
+        <Field label="Consignes (facultatif)">{(fid) => <input id={fid} value={instructions} maxLength={500} onChange={(e) => setInstructions(e.target.value)} placeholder="ex. : situations de la vie courante, prix en FCFA" />}</Field>
+        <div>
+          <button className="btn primary sm" disabled={busy || types.length === 0 || count < 1 || count > 10} onClick={() => run(async () => {
+            setDraft(await api<AiDraft>(`/lessons/${lessonId}/ai/exercises`, { body: { count, types, difficulty: difficulty ? Number(difficulty) : null, instructions, source } }));
+          })}>{busy ? "Patiente…" : "Générer"}</button>
+        </div>
+        {draft && (
+          <div className="stack tight">
+            <div className={`alert ${draft.warnings.some((w) => w.level === "error") ? "" : "success"} small`}>
+              {draft.questions} question(s) lue(s) par la plateforme.
+              <AiWarnings warnings={draft.warnings} />
+            </div>
+            <pre className="small ai-draft">{draft.latex}</pre>
+            <div className="row">
+              <button className="btn sm primary" onClick={() => { onInsert(draft.latex); setDraft(null); }}>Insérer à la fin de la leçon</button>
+              <button className="btn sm" onClick={() => setDraft(null)}>Ignorer</button>
+            </div>
+            <span className="small muted">Vérifie chaque réponse : l&apos;IA peut se tromper, surtout dans les calculs.</span>
+          </div>
+        )}
+      </section>
+
+      <section className="card flat stack tight">
+        <strong>Convertir un document en leçon</strong>
+        <span className="small muted">PDF contenant du texte (pas un scan), Word ou texte. L&apos;IA recopie le cours en LaTeX educi ; les exercices dont le corrigé figure dans le document deviennent des questions corrigées automatiquement. Les figures sont signalées « % FIGURE », à refaire.</span>
+        <input type="file" accept=".pdf,.docx,.txt,.md" disabled={busy} onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f) return;
+          const form = new FormData();
+          form.append("file", f);
+          convert(form, f.name);
+        }} />
+        {ready.length > 0 && (
+          <div className="row">
+            <select value={documentId} onChange={(e) => setDocumentId(e.target.value)} aria-label="Document déposé">
+              <option value="">… ou un document déjà déposé</option>
+              {ready.map((d) => <option key={d.id} value={d.id}>{d.title} ({d.kind_label})</option>)}
+            </select>
+            <button className="btn sm" disabled={busy || !documentId} onClick={() => {
+              const form = new FormData();
+              form.append("document_id", documentId);
+              convert(form, ready.find((d) => String(d.id) === documentId)?.title ?? "document");
+            }}>Convertir</button>
+          </div>
+        )}
+        {busy && <Loading label="L'IA travaille (jusqu'à une ou deux minutes pour un long document)…" />}
+        {converted && (
+          <div className="alert info small">
+            Conversion {converted.cached ? "reprise du cache (aucun nouvel appel payant)" : "terminée"} : {converted.questions} question(s).
+            <AiWarnings warnings={converted.warnings} />
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

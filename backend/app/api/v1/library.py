@@ -18,6 +18,7 @@ from app.models import (
     Lesson,
     LessonAsset,
     LessonVersion,
+    MockExam,
     Publication,
     SchoolClass,
     Subject,
@@ -259,6 +260,11 @@ def _build_for_view(db: Session, user: User, build_id: int) -> LatexBuild:
     build = db.get(LatexBuild, build_id)
     if build is None:
         raise HTTPException(status_code=404, detail="Compilation introuvable.")
+    if build.exam_id is not None:  # évaluation imprimable : son auteur ou un administrateur
+        exam = db.get(MockExam, build.exam_id)
+        if user.role != "admin" and not (user.role == "teacher" and exam.creator_id == user.id):
+            raise HTTPException(status_code=404, detail="Compilation introuvable.")
+        return build
     lesson = db.get(Lesson, build.lesson_id)
     if not can_edit(user, lesson):
         version = visible_version(db, user, lesson)  # 404 si aucun accès
@@ -277,10 +283,10 @@ def build_pdf(build_id: int, user: User = Depends(get_current_user), db: Session
     build = _build_for_view(db, user, build_id)
     if build.status != "ready" or not build.pdf:
         raise HTTPException(status_code=404, detail="PDF pas encore disponible.")
-    lesson = db.get(Lesson, build.lesson_id)
-    ascii_name = unicodedata.normalize("NFKD", lesson.title).encode("ascii", "ignore").decode()
-    ascii_name = "".join(ch if ch.isalnum() else "-" for ch in ascii_name)[:60].strip("-") or "lecon"
-    disposition = f"inline; filename=\"{ascii_name}.pdf\"; filename*=UTF-8''{quote(lesson.title[:60])}.pdf"
+    title = db.get(MockExam, build.exam_id).title if build.exam_id else db.get(Lesson, build.lesson_id).title
+    ascii_name = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    ascii_name = "".join(ch if ch.isalnum() else "-" for ch in ascii_name)[:60].strip("-") or "document"
+    disposition = f"inline; filename=\"{ascii_name}.pdf\"; filename*=UTF-8''{quote(title[:60])}.pdf"
     return Response(build.pdf, media_type="application/pdf", headers={"Content-Disposition": disposition})
 
 

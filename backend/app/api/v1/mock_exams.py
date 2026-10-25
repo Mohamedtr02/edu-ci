@@ -5,7 +5,7 @@ Notes et corrections ne sont montrées à l'élève qu'au moment choisi par l'en
 """
 import random
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -38,7 +38,9 @@ from app.services.evaluations import (
     snapshot_of,
     state,
 )
+from app.services.exam_pdf import VARIANTS, exam_latex
 from app.services.grading import grade, solution
+from app.services.latex_build import build_out, request_build, run_build
 from app.services.notifications import notify
 
 router = APIRouter(tags=["évaluations"])
@@ -287,6 +289,20 @@ def set_points(exam_id: int, data: PointsIn, user: User = Depends(require_roles(
             mq.points = round(float(value), 2)
     db.commit()
     return _exam_out(db, exam, user=user, with_answers=True)
+
+
+@router.post("/mock-exams/{exam_id}/pdf")
+def exam_pdf(exam_id: int, background: BackgroundTasks, variant: str = "sujet", user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+    """Sujet à imprimer ou corrigé, compilé en PDF (même service isolé que les leçons). Suivre l'état via /builds/{id}."""
+    if variant not in VARIANTS:
+        raise HTTPException(status_code=422, detail="Choisis « sujet » ou « corrige ».")
+    exam = _creator_exam(db, user, exam_id)
+    src, assets = exam_latex(db, exam, variant)
+    build = request_build(db, None, src, assets, exam_id=exam.id)
+    db.commit()
+    if build.status == "pending":
+        background.add_task(run_build, build.id, src, assets)
+    return build_out(build)
 
 
 @router.post("/mock-exams/{exam_id}/release")

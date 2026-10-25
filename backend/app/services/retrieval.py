@@ -53,6 +53,27 @@ def _tokens(chunk_id: int, content: str) -> Counter:
     return tok
 
 
+# Vecteurs déjà lus, avec leur norme : la base n'est relue que pour les passages nouveaux.
+# Clé = (id, empreinte du texte, modèle) : un identifiant peut être réutilisé, un modèle peut changer.
+_vector_cache: dict[tuple[int, int, str], tuple[list[float], float]] = {}
+_VECTOR_CACHE_MAX = 50_000
+
+
+def _vectors(db: Session, ids: dict[int, int], model_id: str) -> dict[int, tuple[list[float], float]]:
+    """ids : {identifiant du passage: empreinte de son texte}."""
+    missing = [cid for cid, h in ids.items() if (cid, h, model_id) not in _vector_cache]
+    if missing:
+        if len(_vector_cache) + len(missing) > _VECTOR_CACHE_MAX:
+            _vector_cache.clear()
+            missing = list(ids)
+        for i in range(0, len(missing), 1000):
+            batch = missing[i : i + 1000]
+            for cid, v in db.execute(select(DocumentChunk.id, DocumentChunk.embedding).where(DocumentChunk.id.in_(batch))).all():
+                if v:
+                    _vector_cache[(cid, ids[cid], model_id)] = (v, math.sqrt(sum(x * x for x in v)) or 1.0)
+    return {cid: _vector_cache[(cid, h, model_id)] for cid, h in ids.items() if (cid, h, model_id) in _vector_cache}
+
+
 @dataclass
 class Passage:
     chunk_id: int
@@ -129,13 +150,13 @@ def search(
         except ProviderError:
             qv = None
         if qv:
-            ids = [r.id for r in rows if r.embedding_model == model_id]
-            vectors = dict(db.execute(select(DocumentChunk.id, DocumentChunk.embedding).where(DocumentChunk.id.in_(ids))).all())
+            ids = {r.id: hash(r.content) for r in rows if r.embedding_model == model_id}
+            vectors = _vectors(db, ids, model_id)
             qn = math.sqrt(sum(x * x for x in qv)) or 1
             sims = {}
-            for cid, v in vectors.items():
-                if v and len(v) == len(qv):
-                    sims[cid] = sum(a * b for a, b in zip(qv, v)) / (qn * (math.sqrt(sum(x * x for x in v)) or 1))
+            for cid, (v, vn) in vectors.items():
+                if len(v) == len(qv):
+                    sims[cid] = sum(a * b for a, b in zip(qv, v)) / (qn * vn)
             for rank, cid in enumerate(sorted(sims, key=sims.get, reverse=True)[: max(k * 4, 20)]):
                 if sims[cid] > 0.2:
                     ranks[cid] = ranks.get(cid, 0) + 1 / (60 + rank)

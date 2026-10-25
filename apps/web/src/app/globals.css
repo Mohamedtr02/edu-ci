@@ -226,6 +226,7 @@ th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-s
 .editor-toolbar { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.5rem; }
 .editor-toolbar .btn { padding: 0.2rem 0.55rem; font-size: 0.82rem; }
 .editor-warn { cursor: pointer; }
+.ai-draft { white-space: pre-wrap; max-height: 320px; overflow: auto; background: var(--surface-2, rgba(0,0,0,0.04)); padding: 8px; border-radius: 8px; margin: 0; }
 .editor-warn:hover { text-decoration: underline; }
 @media (max-width: 960px) {
   .editor-grid { grid-template-columns: minmax(0, 1fr); }

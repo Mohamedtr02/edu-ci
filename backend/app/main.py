@@ -10,6 +10,7 @@ from app.api.v1 import (
     ai_admin,
     assignments,
     auth,
+    authoring,
     bank,
     catalog,
     classes,
@@ -71,7 +72,7 @@ def meta(db: Session = Depends(get_db)):
     }
 
 
-for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents, library, bank):
+for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents, library, bank, authoring):
     api.include_router(module.router)
 
 app.include_router(api)

@@ -36,17 +36,18 @@ def figure_preamble(src: str) -> str:
     return "\n".join(line for line in head.splitlines() if PREAMBLE_KEEP.match(line) and "babel" not in line)
 
 
-def request_build(db: Session, lesson_id: int, src: str, assets: dict[str, int]) -> LatexBuild:
-    """Renvoie la compilation de ce contenu (existante, en cours, ou nouvellement demandée)."""
+def request_build(db: Session, lesson_id: int | None, src: str, assets: dict[str, int], *, exam_id: int | None = None) -> LatexBuild:
+    """Renvoie la compilation de ce contenu (existante, en cours, ou nouvellement demandée), pour une leçon ou une évaluation."""
     digest = source_hash(src, assets)
-    build = db.scalar(select(LatexBuild).where(LatexBuild.lesson_id == lesson_id, LatexBuild.source_hash == digest))
+    owner = LatexBuild.exam_id == exam_id if exam_id is not None else LatexBuild.lesson_id == lesson_id
+    build = db.scalar(select(LatexBuild).where(owner, LatexBuild.source_hash == digest))
     if build is not None:
         stale = build.status == "pending" and utcnow() - build.created_at > STALE_AFTER
         if build.status == "ready" or (build.status == "pending" and not stale):
             return build
         build.status, build.errors, build.log, build.created_at, build.finished_at = "pending", [], "", utcnow(), None
     else:
-        build = LatexBuild(lesson_id=lesson_id, source_hash=digest)
+        build = LatexBuild(lesson_id=None if exam_id is not None else lesson_id, exam_id=exam_id, source_hash=digest)
         db.add(build)
     if not compiler_enabled():
         build.status = "error"
@@ -67,7 +68,7 @@ def run_build(build_id: int, src: str, assets: dict[str, int]) -> None:
         payload = {
             "main": src,
             "files": files,
-            "figures": parse_lesson(src, includes=text_includes(db, build.lesson_id, assets)).figure_sources,
+            "figures": parse_lesson(src, includes=text_includes(db, build.lesson_id, assets) if build.lesson_id else {}).figure_sources,
             "figure_preamble": figure_preamble(src),
         }
         try:

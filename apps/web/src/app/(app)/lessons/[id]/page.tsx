@@ -8,6 +8,19 @@ import { Badge, ErrorBox, Loading, PageHead } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useAction, useApi } from "@/lib/hooks";
+import { SpeakButton } from "@/lib/speech";
+
+/** Texte du cours lu à voix haute : titres, paragraphes et blocs (sans les questions, à faire soi-même). */
+function lessonSpeech(data: any): string {
+  if (data.format !== "latex") return `${data.title}. ${data.content}`;
+  const parts = [data.title + "."];
+  for (const b of data.blocks ?? []) {
+    if (b.type === "heading") parts.push(`${b.text}.`);
+    else if (b.type === "paragraph") parts.push(b.content);
+    else if (b.type === "bloc") parts.push(`${b.label}${b.title ? `, ${b.title}` : ""}. ${b.content}`);
+  }
+  return parts.join(" ");
+}
 
 type Result = { is_correct: boolean; correct_index: number; explanation: string; chosen: number };
 
@@ -38,6 +51,7 @@ export default function LessonPage() {
         subtitle={data.course.title}
         actions={
           <>
+            <SpeakButton text={lessonSpeech(data)} label="Écouter la leçon" />
             {data.format === "latex" && data.build?.status === "ready" && <a className="btn sm" href={`/api/v1/builds/${data.build.id}/pdf`} target="_blank" rel="noreferrer">PDF</a>}
             {!data.course.validated ? <Badge kind="warn">Contenu non validé par un enseignant</Badge> : <Badge kind="ok">Validé</Badge>}
           </>

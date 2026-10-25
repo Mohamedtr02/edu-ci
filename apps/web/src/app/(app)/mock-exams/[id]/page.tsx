@@ -79,6 +79,45 @@ function expected(q: any): string {
   return "";
 }
 
+type PdfBuild = { id: number; status: "pending" | "ready" | "error"; errors: { message: string }[] };
+
+/** Sujet à distribuer et corrigé, compilés en PDF par le service LaTeX (quelques secondes à deux minutes). */
+function PrintCard({ examId }: { examId: number }) {
+  const [builds, setBuilds] = useState<Record<string, PdfBuild>>({});
+  const { run, busy, error } = useAction();
+  const pending = Object.entries(builds).filter(([, b]) => b.status === "pending");
+  useEffect(() => {
+    if (!pending.length) return;
+    const t = setInterval(() => {
+      for (const [variant, b] of pending) api<PdfBuild>(`/builds/${b.id}`).then((nb) => setBuilds((all) => ({ ...all, [variant]: nb }))).catch(() => {});
+    }, 3000);
+    return () => clearInterval(t);
+  }, [pending.map(([v, b]) => `${v}${b.id}${b.status}`).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="card flat stack tight">
+      <strong>Version papier</strong>
+      <ErrorBox message={error} />
+      <div className="row">
+        {(["sujet", "corrige"] as const).map((variant) => {
+          const b = builds[variant];
+          const label = variant === "sujet" ? "Sujet" : "Corrigé";
+          return b?.status === "ready" ? (
+            <a key={variant} className="btn sm primary" href={`/api/v1/builds/${b.id}/pdf`} target="_blank" rel="noreferrer">Ouvrir le {label.toLowerCase()} (PDF)</a>
+          ) : (
+            <button key={variant} className="btn sm" disabled={busy || b?.status === "pending"} onClick={() => run(async () => {
+              const nb = await api<PdfBuild>(`/mock-exams/${examId}/pdf?variant=${variant}`, { method: "POST" });
+              setBuilds((all) => ({ ...all, [variant]: nb }));
+            })}>{b?.status === "pending" ? `${label} : préparation…` : `${label} en PDF`}</button>
+          );
+        })}
+      </div>
+      {Object.values(builds).filter((b) => b.status === "error").map((b) => <div key={b.id} className="alert small">{b.errors.map((e) => e.message).join(" ")}</div>)}
+      <span className="small muted">Les questions sont celles figées à la création de l&apos;évaluation. Le corrigé est réservé à l&apos;enseignant.</span>
+    </div>
+  );
+}
+
 function TeacherView({ exam, onChange }: { exam: any; onChange: (e: any) => void }) {
   const results = useApi<any>(`/mock-exams/${exam.id}/results`);
   const [settings, setSettings] = useState<EvalSettings>(settingsFrom(exam));
@@ -93,6 +132,7 @@ function TeacherView({ exam, onChange }: { exam: any; onChange: (e: any) => void
     <div className="stack">
       <ErrorBox message={error} />
       {notice && <Notice kind="success">{notice}</Notice>}
+      {editable && <PrintCard examId={exam.id} />}
       {exam.results_visibility === "manual" && (
         <div className="alert info row between">
           <span>{exam.results_released ? "Notes publiées : les élèves et leurs parents les voient." : "Notes non publiées : les élèves ne voient pas encore leur note."}</span>
