@@ -40,9 +40,15 @@ interface Props {
   onCorrectionUnlocked?: () => void;
 }
 
-export type PreviewFigure = { key: string | null; status: "pending" | "ready" | "error" | "disabled"; error: string | null };
+export type PreviewFigure = { key: string | null; status: "pending" | "ready" | "error" | "disabled"; error: string | null; waiting?: number };
 
 type Result = { is_correct: boolean; score: number; explanation: string; correction_unlocked?: number | null; correct_index?: number; correct_indexes?: number[]; value?: string; unit?: string; accepted?: string[] };
+
+function waitLabel(seconds?: number): string {
+  if (!seconds || seconds < 5) return "";
+  const t = seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")}`;
+  return seconds < 45 ? ` (${t})` : ` (${t} — le service de compilation gratuit peut mettre quelques minutes, surtout à son réveil)`;
+}
 
 /** Ce que l'enseignant voit (réponse attendue) ; l'élève ne reçoit jamais ces champs avant sa tentative. */
 function staffAnswer(b: Question): string | null {
@@ -190,7 +196,7 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
                   <figure key={n} className="lx-figure" {...clickable(b.line)}>
                     {pf.status === "ready" && pf.key ? <img src={`/api/v1/latex/figures/${pf.key}`} alt={b.caption || `Figure ${b.figure + 1}`} />
                       : pf.status === "error" ? <div className="lx-placeholder lx-fig-error">Figure {b.figure + 1} : erreur LaTeX — {pf.error}</div>
-                      : <div className="lx-placeholder">Figure {b.figure + 1} en préparation…</div>}
+                      : <div className="lx-placeholder">Figure {b.figure + 1} en préparation…{waitLabel(pf.waiting)}</div>}
                     {b.caption && <figcaption><LatexText text={b.caption} /></figcaption>}
                   </figure>
                 );

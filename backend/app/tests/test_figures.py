@@ -218,6 +218,30 @@ def test_preview_figures_are_compiled_alone_and_cached(seeded, make_admin, make_
     assert admin.get("/latex/figures/" + "0" * 64).status_code == 404
 
 
+def test_preview_figure_no_longer_requested_is_not_compiled(seeded, make_admin, monkeypatch, db):
+    """Pendant la frappe, une version intermédiaire d'une figure, plus réclamée par l'éditeur, n'occupe pas le compilateur."""
+    import app.services.figure_preview as fp
+    import app.services.latex_build as lb
+    from app.models import FigureRender
+
+    monkeypatch.setattr(lb.settings, "compiler_url", "https://compilateur.example")
+    monkeypatch.setattr(lb.settings, "compiler_token", "jeton")
+    calls = []
+    monkeypatch.setattr(fp.httpx, "post", lambda url, **kw: calls.append(url))
+    import app.api.v1.library as library
+
+    monkeypatch.setattr(library, "run_figures", lambda *a, **k: None)  # la tâche de fond est lancée à la main ci-dessous
+    admin = make_admin()
+    src = preview_source(GEOMETRY)
+    key = admin.post("/latex/figures", {"source": src}).json()["figures"][0]["key"]
+    monkeypatch.setitem(fp._last_poll, key, fp.time.monotonic() - fp.STILL_WANTED - 1)  # l'éditeur ne la demande plus
+    fp._run_figures([(key, GEOMETRY)], "", [])
+    db.expire_all()
+    assert calls == [] and db.get(FigureRender, key) is None
+    # redemandée : elle repart normalement
+    assert admin.post("/latex/figures", {"source": src}).json()["figures"][0]["status"] == "pending"
+
+
 def test_preview_figures_without_compiler_or_when_it_sleeps(seeded, make_admin, monkeypatch, db):
     import httpx
 

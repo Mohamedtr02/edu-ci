@@ -117,19 +117,29 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
   useEffect(() => {
     if (!figureSignature) { setFigures([]); return; }
     let stopped = false;
-    let tries = 0;
     let timer: ReturnType<typeof setTimeout>;
+    const started = Date.now();
+    // L'offre gratuite peut mettre plusieurs minutes (réveil, une compilation à la fois) : on attend jusqu'à 10 min,
+    // en espaçant les vérifications, puis on le dit clairement au lieu de laisser « en préparation » indéfiniment.
+    const giveUp = (list: PreviewFigure[]) => list.map((f) => (f.status === "pending"
+      ? { ...f, status: "error" as const, error: "figure non reçue après 10 minutes (service de compilation surchargé ou en panne). Recharge la page pour réessayer, ou utilise « Compiler le PDF »." }
+      : f));
     const ask = async () => {
+      const elapsed = Date.now() - started;
       try {
         const r = await api<{ figures: PreviewFigure[] }>("/latex/figures", { body: { source: previewSource, lesson_id: lessonId } });
         if (stopped) return;
+        const pending = r.figures.some((f) => f.status === "pending");
+        if (pending && elapsed > 10 * 60_000) { setFigures(giveUp(r.figures)); return; }
         setFigures(r.figures);
-        if (r.figures.some((f) => f.status === "pending") && ++tries < 60) timer = setTimeout(ask, 2500);
+        if (pending) timer = setTimeout(ask, elapsed < 30_000 ? 3000 : 6000);
       } catch {
-        if (!stopped && ++tries < 60) timer = setTimeout(ask, 5000);
+        if (stopped) return;
+        if (elapsed > 10 * 60_000) setFigures((f) => (f ? giveUp(f) : f));
+        else timer = setTimeout(ask, 8000);
       }
     };
-    timer = setTimeout(ask, 1000);
+    timer = setTimeout(ask, 1500);
     return () => { stopped = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [figureSignature, lessonId]);
@@ -234,7 +244,7 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
               {!preview ? <Loading label="Lecture du LaTeX…" /> : preview.blocks.length === 0 ? <Empty>Rien à afficher pour l&apos;instant.</Empty> : (
                 <LessonBlocks blocks={preview.blocks} macros={preview.meta?.macros} build={build?.status === "ready" ? build : null} previewFigures={figures ?? undefined} onLineClick={(l) => editor.current?.gotoLine(l)} />
               )}
-              <p className="small muted">Aperçu immédiat, tel que l&apos;élève le verra sur téléphone. Les figures TikZ apparaissent quelques secondes après la frappe ; la mise en page exacte est dans le PDF.</p>
+              <p className="small muted">Aperçu immédiat, tel que l&apos;élève le verra sur téléphone. Les figures TikZ apparaissent après la frappe (de quelques secondes à une ou deux minutes sur l&apos;hébergement gratuit) ; la mise en page exacte est dans le PDF.</p>
             </div>
           )}
           {tab === "pdf" && <PdfTab build={build} compiler={initial.compiler} onLine={(l) => editor.current?.gotoLine(l)} />}

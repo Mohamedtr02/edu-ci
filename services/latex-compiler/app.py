@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 TOKEN = os.environ.get("COMPILER_TOKEN", "")
 TIMEOUT = int(os.environ.get("COMPILE_TIMEOUT", "240"))
-FIGURES_TIMEOUT = 120  # aperçu : au-delà, les figures restantes sont signalées
+FIGURES_TIMEOUT = int(os.environ.get("FIGURES_TIMEOUT", "300"))  # aperçu : au-delà, les figures restantes sont signalées
 MAX_FILES_BYTES = 30 * 1024 * 1024
 CLS = Path(__file__).with_name("educi.cls")
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_\-. /]+$")
@@ -134,33 +134,60 @@ def _svgs(work: Path, name: str, count: int) -> list[str | None]:
     return out
 
 
-def _render_figures(work: Path, figures: list[str], preamble: str, deadline: float) -> tuple[list[str | None], list[str | None]]:
-    """Compile les figures ensemble ; si l'une est fautive, les recompile une par une pour isoler l'erreur.
-    Renvoie (SVG ou None, message d'erreur ou None) pour chaque figure."""
-    if not figures:
-        return [], []
-    left = lambda: max(10, int(deadline - time.monotonic()))  # noqa: E731
-    (work / "figures.tex").write_text(_figures_doc(preamble, figures), encoding="utf-8")
-    ok, _, errors = _tectonic(work, "figures.tex", left())
-    if ok:
-        svgs = _svgs(work, "figures", len(figures))
-        return svgs, [None if s else "Conversion en image impossible." for s in svgs]
-    if len(figures) == 1:
-        return [None], [_first_error(errors)]
-    svgs: list[str | None] = []
-    messages: list[str | None] = []
-    for i, fig in enumerate(figures):
-        if time.monotonic() > deadline:
-            svgs.append(None)
-            messages.append("Temps de compilation dépassé.")
-            continue
-        name = f"fig{i}"
-        (work / f"{name}.tex").write_text(_figures_doc(preamble, [fig]), encoding="utf-8")
-        ok, _, errors = _tectonic(work, f"{name}.tex", left())
-        svg = _svgs(work, name, 1)[0] if ok else None
-        svgs.append(svg)
-        messages.append(None if svg else _first_error(errors))
-    return svgs, messages
+def _figure_starts(preamble: str, figures: list[str]) -> list[int]:
+    """Première ligne de chaque figure dans le document produit par _figures_doc."""
+    line = (FIGURE_HEADER + preamble + "\n\\begin{document}\n").count("\n") + 1
+    starts = []
+    for fig in figures:
+        starts.append(line)
+        line += fig.count("\n") + 1
+    return starts
+
+
+def _render_figures(work: Path, figures: list[str], preamble: str, deadline: float) -> tuple[list[str | None], list[str | None], list[bool]]:
+    """Compile les figures en un seul document. Si l'une est fautive, la ligne de l'erreur la désigne : on la met de
+    côté avec son message et on recompile les autres ensemble (deux passes pour une figure fautive, au lieu d'une
+    compilation par figure : important sur un processeur lent).
+    Renvoie, pour chaque figure : SVG ou None, message d'erreur ou None, et « à réessayer » (temps dépassé)."""
+    n = len(figures)
+    svgs: list[str | None] = [None] * n
+    messages: list[str | None] = [None] * n
+    retry = [False] * n
+    remaining = list(range(n))
+    attempt = 0
+    while remaining:
+        budget = int(deadline - time.monotonic())
+        if budget < 5:
+            for i in remaining:
+                messages[i], retry[i] = "Temps de compilation dépassé.", True
+            break
+        attempt += 1
+        batch = [figures[i] for i in remaining]
+        name = f"figures{attempt}"
+        (work / f"{name}.tex").write_text(_figures_doc(preamble, batch), encoding="utf-8")
+        ok, _, errors = _tectonic(work, f"{name}.tex", budget)
+        if ok:
+            for i, svg in zip(remaining, _svgs(work, name, len(batch))):
+                svgs[i], messages[i] = svg, None if svg else "Conversion en image impossible."
+            break
+        if errors and errors[0]["line"] is None and "trop longue" in errors[0]["message"]:
+            for i in remaining:  # pas une erreur de la figure : elle sera redemandée
+                messages[i], retry[i] = "Temps de compilation dépassé.", True
+            break
+        starts = _figure_starts(preamble, batch)
+        culprit = None
+        for e in errors:
+            if e.get("line") and not e.get("file") and e["line"] >= starts[0]:
+                k = max(j for j, s in enumerate(starts) if s <= e["line"])
+                culprit, message = remaining[k], e["message"]
+                break
+        if culprit is None:  # erreur non localisée (préambule…) : toutes les figures restantes la partagent
+            for i in remaining:
+                messages[i] = _first_error(errors)
+            break
+        messages[culprit] = message
+        remaining.remove(culprit)
+    return svgs, messages, retry
 
 
 def _first_error(errors: list[dict]) -> str:
@@ -186,7 +213,7 @@ def compile_latex(data: CompileIn, x_compiler_token: str = Header(default="")):
             pdf = (work / "main.pdf").read_bytes() if ok and (work / "main.pdf").exists() else None
             figures: list[str | None] = [None] * len(data.figures)
             if data.figures and ok:
-                figures, _ = _render_figures(work, data.figures, data.figure_preamble, started + TIMEOUT)
+                figures, _, _ = _render_figures(work, data.figures, data.figure_preamble, started + TIMEOUT)
             return {
                 "ok": ok and pdf is not None,
                 "pdf_b64": base64.b64encode(pdf).decode() if pdf else None,
@@ -210,7 +237,7 @@ def compile_figures(data: FiguresIn, x_compiler_token: str = Header(default=""))
         with tempfile.TemporaryDirectory(prefix="educi-fig-") as tmp:
             work = Path(tmp)
             _write_files(work, data.files)
-            svgs, messages = _render_figures(work, data.figures, data.figure_preamble, started + FIGURES_TIMEOUT)
-            return {"figures": svgs, "errors": messages, "seconds": round(time.monotonic() - started, 1)}
+            svgs, messages, retry = _render_figures(work, data.figures, data.figure_preamble, started + FIGURES_TIMEOUT)
+            return {"figures": svgs, "errors": messages, "retry": retry, "seconds": round(time.monotonic() - started, 1)}
     finally:
         _lock.release()
