@@ -491,7 +491,7 @@ def lesson_view(db: Session, user: User, lesson: Lesson, version: LessonVersion)
     blocks = public_blocks(version.blocks, reveal_answers=staff_view)
     ids = exercise_ids_by_key(db, lesson.id) if version.id == lesson.current_version_id else {}
     for b in blocks:
-        if b["type"] == "qcm":
+        if b["type"] in ("qcm", "vraifaux", "numerique", "courte"):
             b["exercise_id"] = ids.get(b["key"])
         elif b["type"] == "image":
             b["asset_id"] = (version.assets or {}).get(b["path"])

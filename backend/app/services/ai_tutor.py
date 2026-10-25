@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from app.models import Exercise, Lesson
 from app.services.ai_config import PROVIDERS, AIConfig
 from app.services.ai_providers import ProviderError, chat
+from app.services.grading import answer_text
+from app.services.hints import served_hints
 from app.services.retrieval import Passage
 
 log = logging.getLogger(__name__)
@@ -65,7 +67,7 @@ def build_system(req: TutorRequest) -> str:
     if req.exercise:
         ex = f"Exercice en cours sur la plateforme : {req.exercise.question}\nChoix : {req.exercise.choices}"
         if req.exercise_attempted:  # la correction a déjà été montrée à l'élève
-            ex += f"\nBonne réponse : choix n°{req.exercise.correct_index + 1}. Explication : {req.exercise.explanation}"
+            ex += f"\nBonne réponse : {answer_text(req.exercise)}. Explication : {req.exercise.explanation}"
         context.append(ex)
     if req.passages:
         docs = "\n\n".join(
@@ -90,7 +92,7 @@ class LocalTutor:
     def reply(self, req: TutorRequest) -> str:
         user_turns = sum(1 for m in req.history if m["role"] == "user")  # tours précédents
         if req.exercise is not None:
-            hints = list(req.exercise.hints or [])
+            hints = served_hints(req.exercise)  # seulement les indices validés
             if user_turns == 0:
                 return (
                     "Prenons l'exercice calmement. Relis la question et dis-moi avec tes mots ce qu'on te demande "

@@ -10,6 +10,7 @@ from app.models import (
     Attempt,
     Course,
     Exercise,
+    HintUse,
     Lesson,
     MockExam,
     MockExamAttempt,
@@ -97,8 +98,10 @@ def student_progress(db: Session, student: User) -> dict:
         {"attempt_id": a.id, "title": e.title, "score": a.score, "max_score": a.max_score, "date": a.submitted_at.isoformat()}
         for a, e in exam_rows
     ]
+    hints_used = db.scalar(select(func.count(HintUse.id)).where(HintUse.student_id == student.id))
     return {
         "student": {"id": student.id, "full_name": student.full_name, "level": student.level},
+        "hints_used": hints_used,
         "subjects": list(subjects.values()),
         "weak_lessons": weak,
         "sessions": sessions,

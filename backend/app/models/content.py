@@ -134,11 +134,19 @@ class Exercise(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    # qcm | qcm_multi | vrai_faux | numerique | courte (voir services/grading.py)
+    kind: Mapped[str] = mapped_column(String(12), default="qcm")
     question: Mapped[str] = mapped_column(Text)
     choices: Mapped[list] = mapped_column(JSON)
-    correct_index: Mapped[int] = mapped_column(Integer)
+    correct_index: Mapped[int | None] = mapped_column(Integer, nullable=True)  # qcm et vrai_faux
+    answer: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # autres types : bonnes réponses, tolérance, barème
     explanation: Mapped[str] = mapped_column(Text, default="")
+    # Indices validés, servis aux élèves sans appel à l'IA (1 = orientation, 2 = méthode, 3 = déblocage).
     hints: Mapped[list] = mapped_column(JSON, default=list)
+    # none | latex (écrits dans la leçon) | draft (proposés par l'IA, à relire) | validated | to_review (énoncé modifié depuis)
+    hints_status: Mapped[str] = mapped_column(String(10), default="none")
+    hint_drafts: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    hints_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     difficulty: Mapped[int] = mapped_column(Integer, default=1)  # 1 à 3
     # QCM issu d'une leçon LaTeX : position dans la leçon (q1, q2…). Retiré d'une version = archivé, jamais supprimé.
     latex_key: Mapped[str | None] = mapped_column(String(20), nullable=True)
@@ -151,6 +159,21 @@ class Attempt(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     student_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"), index=True)
-    chosen_index: Mapped[int] = mapped_column(Integer)
+    chosen_index: Mapped[int | None] = mapped_column(Integer, nullable=True)  # qcm, vrai_faux
+    response: Mapped[dict | list | str | float | None] = mapped_column(JSON, nullable=True)  # réponse brute, tous types
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)  # 0 à 1 (notation partielle possible)
     is_correct: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class HintUse(Base):
+    """Indice consulté par un élève (suivi de l'aide reçue et de son effet sur la réussite)."""
+
+    __tablename__ = "hint_uses"
+    __table_args__ = (UniqueConstraint("student_id", "exercise_id", "level"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"), index=True)
+    level: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

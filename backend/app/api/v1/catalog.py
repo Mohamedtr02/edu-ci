@@ -8,6 +8,8 @@ from app.core.deps import get_current_user, require_roles
 from app.db.session import get_db
 from app.models import Attempt, Course, Exercise, Lesson, Subject, User
 from app.services.access import exercise_in_open_exam
+from app.services.grading import grade, solution
+from app.services.hints import served_hints
 from app.services.lessons import count_lessons, library_lesson_filter, visible_version
 
 router = APIRouter(tags=["catalogue"])
@@ -104,7 +106,8 @@ def get_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Sessi
             "question": e.question,
             "choices": e.choices,
             "difficulty": e.difficulty,
-            "hint_count": len(e.hints or []),
+            "kind": e.kind,
+            "hint_count": len(served_hints(e)),
         }
         if staff:
             item.update(correct_index=e.correct_index, explanation=e.explanation, hints=e.hints)
@@ -132,7 +135,9 @@ def get_lesson(lesson_id: int, user: User = Depends(get_current_user), db: Sessi
 
 
 class AttemptIn(BaseModel):
-    chosen_index: int = Field(ge=0, le=10)
+    chosen_index: int | None = Field(default=None, ge=0, le=10)  # QCM (compatibilité)
+    # Tous types : index (qcm, vrai_faux), liste d'index (qcm_multi), nombre ou texte (numerique, courte)
+    response: list[int] | int | float | str | None = None
 
 
 @router.post("/exercises/{exercise_id}/attempt")
@@ -149,16 +154,18 @@ def attempt_exercise(
     if exercise_in_open_exam(db, student.id, exercise.id):
         # sinon la correction renvoyée ici donnerait les réponses de l'examen blanc en cours
         raise HTTPException(status_code=409, detail="Cette question fait partie de ton examen blanc en cours : réponds-y dans l'examen.")
-    if data.chosen_index >= len(exercise.choices):
-        raise HTTPException(status_code=422, detail="Choix invalide.")
-    correct = data.chosen_index == exercise.correct_index
-    db.add(Attempt(student_id=student.id, exercise_id=exercise.id, chosen_index=data.chosen_index, is_correct=correct))
+    response = data.response if data.response is not None else data.chosen_index
+    if isinstance(response, float) and response.is_integer() and exercise.kind in ("qcm", "vrai_faux"):
+        response = int(response)
+    result = grade(exercise, response)
+    if not result.valid:
+        raise HTTPException(status_code=422, detail="Choix invalide." if exercise.kind in ("qcm", "vrai_faux", "qcm_multi") else "Réponse invalide.")
+    db.add(Attempt(
+        student_id=student.id, exercise_id=exercise.id, response=response, score=result.score, is_correct=result.is_correct,
+        chosen_index=response if exercise.kind in ("qcm", "vrai_faux") else None,
+    ))
     db.commit()
-    return {
-        "is_correct": correct,
-        "correct_index": exercise.correct_index,
-        "explanation": exercise.explanation,
-    }
+    return {"is_correct": result.is_correct, "score": result.score, "explanation": exercise.explanation, "kind": exercise.kind, **solution(exercise)}
 
 
 # --- Création de contenu (enseignant / administrateur) ---------------------------------------
@@ -227,7 +234,7 @@ def create_exercise(lesson_id: int, data: ExerciseIn, user: User = Depends(requi
     course = _own_course(db, user, lesson.course_id)
     if data.correct_index >= len(data.choices):
         raise HTTPException(status_code=422, detail="L'index de la bonne réponse est hors des choix.")
-    exercise = Exercise(lesson_id=lesson.id, course_id=course.id, **data.model_dump())
+    exercise = Exercise(lesson_id=lesson.id, course_id=course.id, hints_status="validated" if data.hints else "none", **data.model_dump())
     db.add(exercise)
     db.commit()
     return {"id": exercise.id}

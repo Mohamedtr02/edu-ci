@@ -55,9 +55,17 @@
 \newcommand{\mauvaise}[1]{\item #1}
 \newcommand{\indice}[1]{}
 \newcommand{\correction}[1]{}
-\newenvironment{qcm}[1]{%
-  \stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1
+% Options entre crochets (difficulte=2, partiel, unite=cm) : lues par la plateforme, ignorées dans le PDF.
+\newcommand{\educiquestion}[1]{\stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1}
+\newenvironment{qcm}[2][]{%
+  \educiquestion{#2}
   \begin{enumerate}[label=\Alph*.,itemsep=1pt]}{\end{enumerate}}
-\newcommand{\numerique}[3]{% énoncé, réponse, tolérance
-  \stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1\par
-  \noindent Réponse : \rule{3cm}{0.4pt}\par}
+\newenvironment{vraifaux}[3][]{% énoncé, vrai|faux
+  \educiquestion{#2}\par\noindent\hspace{1.5em}$\square$ Vrai\qquad $\square$ Faux\par}{}
+\newenvironment{courte}[3][]{% énoncé, réponses acceptées
+  \educiquestion{#2}\par\noindent Réponse : \rule{6cm}{0.4pt}\par}{}
+% \numerique s'emploie en commande (\numerique{énoncé}{réponse}{tolérance})
+% ou en environnement pour ajouter \indice et \correction : \begin{numerique}{…}{…}{…} … \end{numerique}
+\newcommand{\numerique}[4][]{% énoncé, réponse, tolérance
+  \educiquestion{#2}\par\noindent Réponse : \rule{3cm}{0.4pt}\par}
+\def\endnumerique{}  % (\newcommand refuse les noms commençant par \end)

@@ -36,6 +36,7 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
     { href: "/classes", label: "Classes" },
     { href: "/assignments", label: "Devoirs" },
     { href: "/library", label: "Bibliothèque & éditeur" },
+    { href: "/bank", label: "Banque d'exercices" },
     { href: "/mock-exams", label: "Examens blancs" },
     { href: "/courses", label: "Catalogue" },
     { href: "/exams", label: "Examens officiels" },
@@ -43,6 +44,7 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
   admin: [
     { href: "/dashboard", label: "Administration" },
     { href: "/library", label: "Bibliothèque & éditeur LaTeX" },
+    { href: "/bank", label: "Banque d'exercices & indices" },
     { href: "/admin/documents", label: "Documents pédagogiques" },
     { href: "/admin/ai", label: "Intelligence artificielle" },
     { href: "/courses", label: "Catalogue & validation" },

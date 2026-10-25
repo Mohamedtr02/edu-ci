@@ -58,7 +58,7 @@ def seed(db: Session, password: str = DEMO_PASSWORD) -> dict:
                 db.add(lesson)
                 db.flush()
                 for e in l["exercises"]:
-                    db.add(Exercise(lesson_id=lesson.id, course_id=course.id, **e))
+                    db.add(Exercise(lesson_id=lesson.id, course_id=course.id, hints_status="validated" if e.get("hints") else "none", **e))
 
     # Utilisateurs
     users: dict[str, User] = {}

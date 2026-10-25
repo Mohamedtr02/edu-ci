@@ -38,6 +38,38 @@ SECTION_RE = re.compile(r"\\(section|subsection|subsubsection)\*?\s*\{")
 BEGIN_RE = re.compile(r"\\begin\s*\{([^{}]+)\}")
 
 
+# Environnements de questions et leur nombre d'arguments obligatoires.
+QUESTION_ENVS = {"qcm": 1, "vraifaux": 2, "numerique": 3, "courte": 2}
+QUESTION_TYPES = ("qcm", "vraifaux", "numerique", "courte")
+
+
+def parse_options(text: str) -> dict:
+    """[partiel, difficulte=2, unite=cm] -> {"partiel": True, "difficulte": "2", "unite": "cm"}"""
+    out: dict = {}
+    for part in text.split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[normalize_word(k)] = v.strip()
+        elif part.strip():
+            out[normalize_word(part)] = True
+    return out
+
+
+def normalize_word(s: str) -> str:
+    import unicodedata
+
+    s = unicodedata.normalize("NFKD", s.strip().lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def _is_number(s: str) -> bool:
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
 @dataclass
 class Parsed:
     meta: dict
@@ -48,7 +80,7 @@ class Parsed:
 
     @property
     def questions(self) -> list:
-        return [b for b in self.blocks if b["type"] in ("qcm", "numerique")]
+        return [b for b in self.blocks if b["type"] in QUESTION_TYPES]
 
 
 def strip_comments(src: str) -> str:
@@ -235,11 +267,7 @@ class _Parser:
                     j = g[1]
                 if len(args) == 3:
                     flush(c)
-                    self.q_index += 1
-                    blocks.append({
-                        "type": "numerique", "index": self.q_index, "key": f"q{self.q_index}", "statement": args[0],
-                        "answer": args[1].replace(",", "."), "tolerance": args[2].replace(",", ".") or "0", "line": self.line(c),
-                    })
+                    blocks.append(self.make_question("numerique", c, args, {}, [], None, []))
                     i = text_start = j
                     continue
                 self.warn(c, "\\numerique attend 3 arguments : {énoncé}{réponse}{tolérance}.", "error")
@@ -258,8 +286,8 @@ class _Parser:
                 "type": "bloc", "kind": name, "label": BLOCK_KINDS[name], "title": title,
                 "content": LAYOUT_RE.sub("", s[inner_start:inner_end]).strip(), "line": self.line(at),
             })
-        elif name == "qcm":
-            blocks.append(self.qcm_block(at, inner_start, inner_end))
+        elif name in QUESTION_ENVS:
+            blocks.append(self.question_block(name, at, inner_start, inner_end))
         elif name == "tikzpicture":
             source = s[at : inner_end] + "\\end{tikzpicture}"
             self.result.figure_sources.append(source)
@@ -286,36 +314,71 @@ class _Parser:
             self.warn(at, f"Environnement « {name} » non lu par l'aperçu : il apparaît tel quel ici et normalement dans le PDF.")
             blocks.append({"type": "raw", "env": name, "content": s[at : inner_end] + f"\\end{{{name}}}", "line": self.line(at)})
 
-    def qcm_block(self, at: int, inner_start: int, inner_end: int) -> dict:
+    def question_block(self, name: str, at: int, inner_start: int, inner_end: int) -> dict:
+        """\\begin{qcm|vraifaux|numerique|courte}[options]{énoncé}{…} … \\indice{…} \\correction{…} \\end{…}"""
         s = self.src
-        g = read_group(s, inner_start)
-        statement, j = (g[0].strip(), g[1]) if g else ("", inner_start)
-        if not g:
-            self.warn(at, "\\begin{qcm} attend l'énoncé entre accolades : \\begin{qcm}{Énoncé}.", "error")
+        options: dict = {}
+        opt = read_group(s, inner_start, "[", "]")
+        if opt and s[inner_start:opt[1]].lstrip().startswith("["):
+            options, inner_start = parse_options(opt[0]), opt[1]
+        args, j = [], inner_start
+        for _ in range(QUESTION_ENVS[name]):
+            g = read_group(s, j)
+            if not g:
+                break
+            args.append(g[0].strip())
+            j = g[1]
+        if len(args) < QUESTION_ENVS[name]:
+            usage = {"qcm": "{Énoncé}", "vraifaux": "{Énoncé}{vrai ou faux}", "numerique": "{Énoncé}{réponse}{tolérance}", "courte": "{Énoncé}{réponse ; variante}"}[name]
+            self.warn(at, f"\\begin{{{name}}} attend {usage}.", "error")
+            args += [""] * (QUESTION_ENVS[name] - len(args))
         choices, hints, correction = [], [], None
         for m in re.finditer(r"\\(bonne|mauvaise|indice|correction)\s*(?=\{)", s[j:inner_end]):
             arg = read_group(s, j + m.end())
             if not arg:
                 continue
-            kind, text = m.group(1), arg[0].strip()
-            if kind in ("bonne", "mauvaise"):
-                choices.append({"text": text, "correct": kind == "bonne"})
-            elif kind == "indice":
+            what, text = m.group(1), arg[0].strip()
+            if what in ("bonne", "mauvaise"):
+                choices.append({"text": text, "correct": what == "bonne"})
+            elif what == "indice":
                 hints.append(text)
             else:
                 correction = text
+        return self.make_question(name, at, args, options, choices, correction, hints)
+
+    def make_question(self, name: str, at: int, args: list, options: dict, choices: list, correction, hints: list) -> dict:
         self.q_index += 1
-        n_correct = sum(c["correct"] for c in choices)
-        if len(choices) < 2:
-            self.warn(at, "Un QCM doit proposer au moins deux réponses (\\bonne{…} et \\mauvaise{…}).", "error")
-        elif n_correct == 0:
-            self.warn(at, "QCM sans bonne réponse : ajoute \\bonne{…}.", "error")
-        elif n_correct > 1:
-            self.warn(at, "QCM à plusieurs bonnes réponses : affiché, mais corrigé automatiquement seulement à partir de la phase 2.")
-        return {
-            "type": "qcm", "index": self.q_index, "key": f"q{self.q_index}", "statement": statement,
-            "choices": choices, "hints": hints[:3], "correction": correction, "line": self.line(at),
+        try:
+            difficulty = min(3, max(1, int(options.get("difficulte", 1))))
+        except ValueError:
+            difficulty = 1
+        b = {
+            "type": name, "index": self.q_index, "key": f"q{self.q_index}", "statement": args[0],
+            "hints": hints[:3], "correction": correction, "difficulty": difficulty, "line": self.line(at),
         }
+        if name == "qcm":
+            n_correct = sum(c["correct"] for c in choices)
+            if len(choices) < 2:
+                self.warn(at, "Un QCM doit proposer au moins deux réponses (\\bonne{…} et \\mauvaise{…}).", "error")
+            elif n_correct == 0:
+                self.warn(at, "QCM sans bonne réponse : ajoute \\bonne{…}.", "error")
+            b.update(choices=choices, multi=n_correct > 1, scoring="partiel" if "partiel" in options else "tout_ou_rien")
+        elif name == "vraifaux":
+            value = normalize_word(args[1])
+            if value not in ("vrai", "faux"):
+                self.warn(at, "Vrai ou faux : le deuxième argument doit être « vrai » ou « faux ».", "error")
+            b["answer"] = value
+        elif name == "numerique":
+            value, tol = args[1].replace(",", ".").strip(), (args[2].replace(",", ".").strip() or "0")
+            if not _is_number(value) or not _is_number(tol):
+                self.warn(at, "Réponse numérique : la réponse et la tolérance doivent être des nombres (ex. {4}{0,01}).", "error")
+            b.update(answer=value, tolerance=tol, unit=options.get("unite", ""))
+        elif name == "courte":
+            accepted = [a.strip() for a in args[1].split(";") if a.strip()]
+            if not accepted:
+                self.warn(at, "Réponse courte : indique au moins une réponse acceptée.", "error")
+            b["accepted"] = accepted
+        return b
 
     def image_block(self, path: str, options: str, at: int) -> dict:
         self.result.images.append(path)
@@ -341,7 +404,7 @@ def search_text(parsed: Parsed) -> str:
             parts.append(b["text"])
         elif b["type"] in ("bloc", "paragraph"):
             parts.append(((b.get("label") or "") + " " + (b.get("title") or "") + " " + latex_to_text(b["content"])).strip())
-        elif b["type"] in ("qcm", "numerique"):
+        elif b["type"] in QUESTION_TYPES:
             parts.append(latex_to_text(b["statement"]))
     return "\n".join(p for p in parts if p)
 
@@ -357,12 +420,14 @@ def public_blocks(blocks: list, reveal_answers: bool) -> list:
     """Blocs envoyés au navigateur. Pour un élève : ni bonnes réponses, ni corrections, ni indices."""
     if reveal_answers:
         return blocks
+    hidden = {"correction", "hints", "answer", "tolerance", "accepted", "scoring"}
     out = []
     for b in blocks:
-        if b["type"] == "qcm":
-            out.append({**{k: v for k, v in b.items() if k not in ("correction", "hints")}, "choices": [{"text": c["text"]} for c in b["choices"]], "hint_count": len(b["hints"])})
-        elif b["type"] == "numerique":
-            out.append({k: v for k, v in b.items() if k not in ("answer", "tolerance")})
+        if b["type"] in QUESTION_TYPES:
+            q = {k: v for k, v in b.items() if k not in hidden}
+            if "choices" in b:
+                q["choices"] = [{"text": c["text"]} for c in b["choices"]]
+            out.append(q)
         else:
             out.append(b)
     return out
@@ -423,7 +488,7 @@ def legacy_to_latex(*, matiere: str, niveau: str, serie: str, chapitre: str, lec
     qcms = []
     for ex in exercises:
         lines = [f"\\begin{{qcm}}{{{escape_text(ex.question)}}}"]
-        for k, choice in enumerate(ex.choices):
+        for k, choice in enumerate(ex.choices or []):
             lines.append(f"  \\{'bonne' if k == ex.correct_index else 'mauvaise'}{{{escape_text(str(choice))}}}")
         lines += [f"  \\indice{{{escape_text(h)}}}" for h in (ex.hints or [])[:3]]
         if ex.explanation:

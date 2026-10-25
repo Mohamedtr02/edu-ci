@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import LatexText from "@/components/LatexText";
+import QuestionInput, { type Kind } from "@/components/QuestionInput";
 import { Badge, ErrorBox, Loading, PageHead, Progress } from "@/components/ui";
 import { useApi } from "@/lib/hooks";
 
@@ -27,12 +29,25 @@ export default function AttemptReview() {
       <div className="stack mt">
         {data.questions.map((q: any, n: number) => (
           <section className="card stack tight" key={q.exercise_id}>
-            <div className="row between"><strong>Question {n + 1}</strong>{q.is_correct ? <Badge kind="ok">Juste</Badge> : <Badge kind="bad">{q.chosen_index === null ? "Sans réponse" : "Faux"}</Badge>}</div>
-            <p style={{ margin: 0 }}>{q.question}</p>
-            {q.choices.map((c: string, i: number) => (
-              <div key={i} className={`choice ${i === q.correct_index ? "right" : i === q.chosen_index ? "wrong" : ""}`}><strong>{String.fromCharCode(65 + i)}.</strong> <span>{c}</span></div>
-            ))}
-            {q.explanation && <p className="small muted">{q.explanation}</p>}
+            <div className="row between">
+              <strong>Question {n + 1}</strong>
+              {q.is_correct ? <Badge kind="ok">Juste</Badge> : q.score > 0 ? <Badge kind="warn">Partiel ({Math.round(q.score * 100)} %)</Badge> : <Badge kind="bad">{q.response === null || q.response === undefined ? "Sans réponse" : "Faux"}</Badge>}
+            </div>
+            <div><LatexText text={q.question} /></div>
+            <QuestionInput
+              kind={(q.kind ?? "qcm") as Kind}
+              choices={q.choices}
+              unit={q.unit}
+              value={q.response ?? undefined}
+              label={`Ta réponse à la question ${n + 1}`}
+              disabled
+              correct={q.kind === "numerique" || q.kind === "courte" ? undefined : { index: q.correct_index ?? null, indexes: q.correct_indexes }}
+              onChange={() => {}}
+            />
+            {(q.kind === "numerique" || q.kind === "courte") && !q.is_correct && (
+              <span className="small">Réponse attendue : {q.value !== undefined ? `${q.value}${q.unit ? ` ${q.unit}` : ""}` : (q.accepted ?? []).join(" ; ")}</span>
+            )}
+            {q.explanation && <p className="small muted"><LatexText text={q.explanation} /></p>}
           </section>
         ))}
       </div>

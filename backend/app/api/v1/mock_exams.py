@@ -23,6 +23,7 @@ from app.models import (
     User,
 )
 from app.services.access import EXAM_GRACE_SECONDS, accepted_parent_ids, can_view_student, class_student_ids, teacher_subject_in_class
+from app.services.grading import grade, solution
 from app.services.notifications import notify
 
 router = APIRouter(tags=["examens blancs"])
@@ -40,7 +41,8 @@ class MockExamIn(BaseModel):
 
 
 class SubmitIn(BaseModel):
-    answers: dict[str, int]
+    # exercise_id -> réponse : index, liste d'index, nombre ou texte selon le type de question
+    answers: dict[str, list[int] | int | float | str]
 
 
 def _can_access_exam(db: Session, user: User, exam: MockExam) -> bool:
@@ -58,9 +60,12 @@ def _exam_out(db: Session, exam: MockExam, *, user: User, with_answers: bool = F
     ).all()
     questions = []
     for mq, ex in rows:
-        q = {"exercise_id": ex.id, "position": mq.position, "question": ex.question, "choices": ex.choices, "points": mq.points}
+        q = {
+            "exercise_id": ex.id, "position": mq.position, "kind": ex.kind, "question": ex.question, "choices": ex.choices,
+            "unit": (ex.answer or {}).get("unit", "") if ex.kind == "numerique" else "", "points": mq.points,
+        }
         if with_answers:
-            q.update(correct_index=ex.correct_index, explanation=ex.explanation)
+            q.update(explanation=ex.explanation, **solution(ex))
         questions.append(q)
     return {
         "id": exam.id,
@@ -194,13 +199,15 @@ def _review(db: Session, attempt: MockExamAttempt) -> dict:
     wrong_lessons: dict[int, int] = {}
     for mq, ex in rows:
         chosen = answers.get(str(ex.id))
-        ok = chosen == ex.correct_index
+        result = grade(ex, chosen) if chosen is not None else None
+        ok = bool(result and result.is_correct)
         lesson = db.get(Lesson, ex.lesson_id)
         items.append(
             {
-                "exercise_id": ex.id, "question": ex.question, "choices": ex.choices, "chosen_index": chosen,
-                "correct_index": ex.correct_index, "is_correct": ok, "explanation": ex.explanation,
-                "lesson_id": lesson.id, "lesson_title": lesson.title,
+                "exercise_id": ex.id, "kind": ex.kind, "question": ex.question, "choices": ex.choices,
+                "chosen_index": chosen if ex.kind in ("qcm", "vrai_faux") else None, "response": chosen,
+                "is_correct": ok, "score": result.score if result else 0, "points": mq.points, "explanation": ex.explanation,
+                "lesson_id": lesson.id, "lesson_title": lesson.title, **solution(ex),
             }
         )
         if not ok:
@@ -231,18 +238,24 @@ def submit_attempt(attempt_id: int, data: SubmitIn, student: User = Depends(requ
     rows = db.execute(
         select(MockExamQuestion, Exercise).join(Exercise, Exercise.id == MockExamQuestion.exercise_id).where(MockExamQuestion.exam_id == exam.id)
     ).all()
-    score = 0
-    clean: dict[str, int] = {}
+    score = 0.0
+    clean: dict = {}
     for mq, ex in rows:
         chosen = data.answers.get(str(ex.id))
-        if chosen is None or not (0 <= chosen < len(ex.choices)):
-            continue
+        if isinstance(chosen, float) and chosen.is_integer() and ex.kind in ("qcm", "vrai_faux"):
+            chosen = int(chosen)
+        result = grade(ex, chosen) if chosen is not None else None
+        if result is None or not result.valid:
+            continue  # sans réponse ou réponse mal formée : 0 point
         clean[str(ex.id)] = chosen
-        ok = chosen == ex.correct_index
-        score += mq.points if ok else 0
-        db.add(Attempt(student_id=student.id, exercise_id=ex.id, chosen_index=chosen, is_correct=ok))
+        score += mq.points * result.score
+        db.add(Attempt(
+            student_id=student.id, exercise_id=ex.id, response=chosen, score=result.score, is_correct=result.is_correct,
+            chosen_index=chosen if ex.kind in ("qcm", "vrai_faux") else None,
+        ))
     attempt.answers = clean
-    attempt.score = score
+    score = round(score, 2)
+    attempt.score = int(score) if float(score).is_integer() else score
     attempt.max_score = sum(mq.points for mq, _ in rows)
     if exam.class_id:
         notify(db, accepted_parent_ids(db, student.id), f"Résultat : {exam.title}", f"{student.full_name} a obtenu {score}/{attempt.max_score}.", link="/dashboard")
@@ -279,7 +292,7 @@ def exam_results(exam_id: int, user: User = Depends(require_roles("teacher", "ad
     per_question = []
     for mq, ex in rows:
         answered = [a for a in best.values() if str(ex.id) in (a.answers or {})]
-        correct = sum(1 for a in answered if a.answers[str(ex.id)] == ex.correct_index)
+        correct = sum(1 for a in answered if grade(ex, a.answers[str(ex.id)]).is_correct)
         lesson = db.get(Lesson, ex.lesson_id)
         per_question.append({"exercise_id": ex.id, "question": ex.question, "lesson_title": lesson.title, "answered": len(answered), "success_rate": round(correct / len(answered), 2) if answered else None})
     missing = []

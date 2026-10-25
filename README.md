@@ -76,7 +76,7 @@ backend/app/
                  ai_tutor (tuteur), ai_config + ai_providers (fournisseurs d'IA), documents + retrieval (RAG)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         83 tests (pytest)
+  tests/         94 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -132,6 +132,29 @@ exercices corrigés automatiquement (réponses jamais envoyées à l'élève ava
 un administrateur (bibliothèque Edu-CI) ou publiée par un enseignant à sa classe. Un enseignant ne modifie jamais
 une leçon Edu-CI : il la publie telle quelle ou la **copie** pour l'adapter. Niveaux de la 6e à la Terminale ;
 séries 2nde A/C, 1ère et Terminale A1/A2/C/D.
+
+### Questions corrigées automatiquement et indices
+
+Cinq types de questions, corrigés par le serveur de façon déterministe (sans IA, voir `backend/app/services/grading.py`) :
+
+```latex
+\begin{qcm}{Résoudre $2x + 3 = 11$} \bonne{$x = 4$} \mauvaise{$x = 7$} \indice{Isole le terme en $x$.} \end{qcm}
+\begin{qcm}[partiel, difficulte=2]{Quels nombres sont pairs ?} \bonne{2} \bonne{4} \mauvaise{3} \end{qcm}
+\begin{vraifaux}{Tout carré est un rectangle.}{vrai} \correction{…} \end{vraifaux}
+\begin{numerique}[unite=cm]{Calculer $AC$.}{4,5}{0,01} \end{numerique}
+\begin{courte}{Capitale politique de la Côte d'Ivoire ?}{Yamoussoukro ; Yakro} \end{courte}
+```
+
+QCM à plusieurs réponses : « tout ou rien » par défaut, `[partiel]` pour (bonnes cochées − mauvaises cochées) / bonnes,
+jamais négatif. Réponse numérique : virgule ou point, fraction `a/b` acceptée, tolérance absolue. Réponse courte :
+comparaison sans accents, casse ni ponctuation finale. Les réponses ne sont jamais envoyées au navigateur avant la
+tentative, ni pendant un examen blanc.
+
+**Indices (3 niveaux : orientation, méthode, déblocage).** Écrits dans la leçon (`\indice{…}`) ou générés **une seule
+fois** par l'IA depuis la *Banque d'exercices* (à l'unité ou par lot). Un indice qui semble contenir la réponse est
+signalé ; un humain relit, corrige et valide. Ensuite, les élèves les reçoivent **sans aucun appel à l'IA**, un niveau
+après l'autre, et leur utilisation est suivie. Si l'énoncé change, les indices repassent « à revoir ». L'aide
+personnalisée du tuteur n'est proposée qu'une fois les indices épuisés.
 
 La compilation PDF passe par un service isolé (`services/latex-compiler`, moteur Tectonic en mode `--untrusted`) :
 

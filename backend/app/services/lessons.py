@@ -117,29 +117,61 @@ def make_current(db: Session, lesson: Lesson, version: LessonVersion) -> None:
     sync_exercises(db, lesson, version)
 
 
+def question_fields(b: dict) -> dict | None:
+    """Bloc de question LaTeX -> champs d'exercice (corrigé par services/grading.py). None si inutilisable."""
+    if b["type"] not in ("qcm", "vraifaux", "numerique", "courte"):
+        return None
+    common = dict(question=b["statement"], explanation=b.get("correction") or "", difficulty=b.get("difficulty", 1))
+    if b["type"] == "qcm":
+        correct = [i for i, c in enumerate(b["choices"]) if c["correct"]]
+        if len(b["choices"]) < 2 or not correct:
+            return None
+        choices = [c["text"] for c in b["choices"]]
+        if len(correct) == 1 and not b.get("multi"):
+            return {**common, "kind": "qcm", "choices": choices, "correct_index": correct[0], "answer": None}
+        return {**common, "kind": "qcm_multi", "choices": choices, "correct_index": None, "answer": {"correct": correct, "scoring": b.get("scoring", "tout_ou_rien")}}
+    if b["type"] == "vraifaux":
+        if b.get("answer") not in ("vrai", "faux"):
+            return None
+        return {**common, "kind": "vrai_faux", "choices": ["Vrai", "Faux"], "correct_index": 0 if b["answer"] == "vrai" else 1, "answer": None}
+    if b["type"] == "numerique":
+        return {**common, "kind": "numerique", "choices": [], "correct_index": None, "answer": {"value": b["answer"], "tolerance": b.get("tolerance", "0"), "unit": b.get("unit", "")}}
+    if b["type"] == "courte":
+        if not b.get("accepted"):
+            return None
+        return {**common, "kind": "courte", "choices": [], "correct_index": None, "answer": {"accepted": b["accepted"]}}
+    return None
+
+
 def sync_exercises(db: Session, lesson: Lesson, version: LessonVersion) -> None:
-    """QCM à une seule bonne réponse -> exercices. Les exercices retirés sont archivés (l'historique des tentatives reste)."""
+    """Questions de la version courante -> exercices. Les exercices retirés sont archivés (l'historique reste).
+
+    Indices : ceux écrits dans le LaTeX font foi (statut « latex ») ; sinon les indices déjà validés sont
+    conservés, mais repassent « à revoir » si l'énoncé ou la réponse a changé.
+    """
     existing = {e.latex_key: e for e in db.scalars(select(Exercise).where(Exercise.lesson_id == lesson.id)) if e.latex_key}
     for e in db.scalars(select(Exercise).where(Exercise.lesson_id == lesson.id, Exercise.latex_key.is_(None))):
         e.archived = True  # anciennes questions remplacées par celles du source LaTeX
     seen = set()
     for b in version.blocks:
-        if b["type"] != "qcm":
-            continue
-        correct = [i for i, c in enumerate(b["choices"]) if c["correct"]]
-        if len(correct) != 1:
+        fields = question_fields(b)
+        if fields is None:
             continue
         seen.add(b["key"])
-        fields = dict(
-            question=b["statement"], choices=[c["text"] for c in b["choices"]], correct_index=correct[0],
-            explanation=b.get("correction") or "", hints=b.get("hints") or [], archived=False,
-        )
         ex = existing.get(b["key"])
+        changed = ex is not None and any(getattr(ex, k) != fields[k] for k in ("question", "kind", "choices", "correct_index", "answer"))
+        if b.get("hints"):
+            fields.update(hints=b["hints"][:3], hints_status="latex", hint_drafts=None)
+        elif ex is not None and ex.hints_status == "latex":
+            fields.update(hints=[], hints_status="none")  # indices retirés du LaTeX
+        elif ex is not None and changed and ex.hints_status in ("validated", "draft"):
+            fields["hints_status"] = "to_review"
         if ex is None:
-            db.add(Exercise(lesson_id=lesson.id, course_id=lesson.course_id, latex_key=b["key"], **fields))
+            db.add(Exercise(lesson_id=lesson.id, course_id=lesson.course_id, latex_key=b["key"], archived=False, **fields))
         else:
             for k, v in fields.items():
                 setattr(ex, k, v)
+            ex.archived = False
     for key, ex in existing.items():
         if key not in seen:
             ex.archived = True

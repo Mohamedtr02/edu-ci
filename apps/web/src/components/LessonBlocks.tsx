@@ -3,6 +3,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { useAction } from "@/lib/hooks";
 import LatexText, { MacrosContext } from "./LatexText";
+import QuestionInput, { blockKind, isAnswered, type Answer } from "./QuestionInput";
 import TutorChat from "./TutorChat";
 import { Badge, ErrorBox } from "./ui";
 
@@ -10,11 +11,17 @@ export type Block =
   | { type: "heading"; level: number; text: string; line: number }
   | { type: "paragraph"; content: string; line: number }
   | { type: "bloc"; kind: string; label: string; title: string | null; content: string; line: number }
-  | { type: "qcm"; key: string; index: number; statement: string; choices: { text: string; correct?: boolean }[]; hints?: string[]; hint_count?: number; correction?: string | null; exercise_id?: number | null; line: number }
-  | { type: "numerique"; key: string; index: number; statement: string; answer?: string; tolerance?: string; line: number }
+  | Question
   | { type: "tikz"; figure: number; source: string; caption: string | null; line: number }
   | { type: "image"; path: string; width: string | null; caption: string | null; asset_id?: number | null; line: number }
   | { type: "raw"; env: string; content: string; line: number };
+
+type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; exercise_id?: number | null; line: number };
+export type Question =
+  | (QuestionBase & { type: "qcm"; choices: { text: string; correct?: boolean }[]; multi?: boolean; scoring?: string })
+  | (QuestionBase & { type: "vraifaux"; answer?: string })
+  | (QuestionBase & { type: "numerique"; answer?: string; tolerance?: string; unit?: string })
+  | (QuestionBase & { type: "courte"; accepted?: string[] });
 
 interface Props {
   blocks: Block[];
@@ -27,53 +34,91 @@ interface Props {
   onLineClick?: (line: number) => void;
 }
 
-function Qcm({ b, interactive, lessonId }: { b: Extract<Block, { type: "qcm" }>; interactive?: boolean; lessonId?: number }) {
-  const [result, setResult] = useState<{ chosen: number; is_correct: boolean; correct_index: number; explanation: string } | null>(null);
+type Result = { is_correct: boolean; score: number; explanation: string; correct_index?: number; correct_indexes?: number[]; value?: string; unit?: string; accepted?: string[] };
+
+/** Ce que l'enseignant voit (réponse attendue) ; l'élève ne reçoit jamais ces champs avant sa tentative. */
+function staffAnswer(b: Question): string | null {
+  if (b.type === "qcm") return null; // affichée en vert dans les choix
+  if (b.type === "vraifaux") return b.answer ? `Réponse : ${b.answer}` : null;
+  if (b.type === "numerique") return b.answer !== undefined ? `Réponse attendue : ${b.answer}${b.unit ? ` ${b.unit}` : ""} (tolérance ${b.tolerance})` : null;
+  return b.accepted ? `Réponses acceptées : ${b.accepted.join(" ; ")}` : null;
+}
+
+function QuestionBlock({ b, interactive, lessonId }: { b: Question; interactive?: boolean; lessonId?: number }) {
+  const kind = blockKind(b);
+  const [value, setValue] = useState<Answer | undefined>(undefined);
+  const [result, setResult] = useState<Result | null>(null);
+  const [hints, setHints] = useState<{ list: string[]; available: number } | null>(null);
   const [help, setHelp] = useState(false);
   const { run, busy, error } = useAction();
-  const staff = b.choices.some((c) => c.correct !== undefined);
+  const choices = b.type === "qcm" ? b.choices.map((c) => c.text) : [];
+  const staff = b.type === "qcm" ? b.choices.some((c) => c.correct !== undefined) : staffAnswer(b) !== null || b.hints !== undefined;
+  const staffCorrect = b.type === "qcm" && staff ? { indexes: b.choices.flatMap((c, i) => (c.correct ? [i] : [])) } : undefined;
   const canAnswer = interactive && !!b.exercise_id && !result;
+  const submit = (v: Answer) =>
+    run(async () => {
+      const r = await api<Result>(`/exercises/${b.exercise_id}/attempt`, { body: { response: v } });
+      setResult(r);
+    });
+  const nextHint = () =>
+    run(async () => {
+      const level = (hints?.list.length ?? 0) + 1;
+      const r = await api<{ hints: string[]; available: number }>(`/exercises/${b.exercise_id}/hints`, { query: { level } });
+      setHints({ list: r.hints, available: r.available });
+    });
+  const correctFor = result ? { index: result.correct_index ?? null, indexes: result.correct_indexes } : staffCorrect;
+
   return (
     <section className="card stack tight lx-qcm">
-      <strong>Question {b.index}</strong>
-      <div><LatexText text={b.statement} /></div>
-      <div className="stack tight">
-        {b.choices.map((c, i) => {
-          let cls = "choice";
-          if (result) cls += i === result.correct_index ? " right" : i === result.chosen ? " wrong" : "";
-          else if (staff && c.correct) cls += " right";
-          return (
-            <button
-              key={i}
-              className={cls}
-              disabled={!canAnswer || busy}
-              onClick={() => run(async () => {
-                const r = await api<{ is_correct: boolean; correct_index: number; explanation: string }>(`/exercises/${b.exercise_id}/attempt`, { body: { chosen_index: i } });
-                setResult({ ...r, chosen: i });
-              })}
-            >
-              <strong>{String.fromCharCode(65 + i)}.</strong> <span><LatexText text={c.text} /></span>
-            </button>
-          );
-        })}
+      <div className="row between">
+        <strong>Question {b.index}</strong>
+        {b.difficulty && b.difficulty > 1 && <span className="small muted">Difficulté {"★".repeat(b.difficulty)}</span>}
       </div>
+      <div><LatexText text={b.statement} /></div>
+      <QuestionInput
+        kind={kind}
+        choices={choices}
+        unit={b.type === "numerique" ? b.unit : undefined}
+        value={value}
+        label={`Réponse à la question ${b.index}`}
+        disabled={!canAnswer || busy}
+        correct={correctFor}
+        onChange={(v) => {
+          setValue(v);
+          if (kind === "qcm" || kind === "vrai_faux") submit(v); // un clic suffit
+        }}
+      />
+      {canAnswer && (kind === "qcm_multi" || kind === "numerique" || kind === "courte") && (
+        <div><button className="btn primary sm" disabled={busy || !isAnswered(kind, value)} onClick={() => value !== undefined && submit(value)}>Valider</button></div>
+      )}
       <ErrorBox message={error} />
       {result && (
         <div className={`alert ${result.is_correct ? "success" : "info"}`}>
-          <strong>{result.is_correct ? "Bonne réponse !" : "Pas tout à fait."}</strong> {result.explanation && <LatexText text={result.explanation} />}
+          <strong>{result.is_correct ? "Bonne réponse !" : result.score > 0 ? `Réponse partiellement juste (${Math.round(result.score * 100)} %).` : "Pas tout à fait."}</strong>{" "}
+          {!result.is_correct && result.value !== undefined && <>Réponse attendue : {result.value}{result.unit ? ` ${result.unit}` : ""}. </>}
+          {!result.is_correct && result.accepted && <>Réponse attendue : {result.accepted[0]}. </>}
+          {result.explanation && <LatexText text={result.explanation} />}
         </div>
       )}
-      {staff && (b.hints?.length || b.correction) && (
+      {staff && (
         <div className="small muted">
+          {staffAnswer(b) && <div>{staffAnswer(b)}</div>}
           {b.hints?.map((h, n) => <div key={n}>Indice {n + 1} : <LatexText text={h} /></div>)}
           {b.correction && <div>Correction : <LatexText text={b.correction} /></div>}
         </div>
       )}
-      {interactive && !b.exercise_id && <span className="small muted">Question à plusieurs réponses : correction automatique bientôt disponible.</span>}
       {interactive && b.exercise_id && !result && (
-        <div>
-          <button className="btn sm" onClick={() => setHelp(!help)}>{help ? "Masquer l'aide" : "Un indice ?"}</button>
-          {help && <div className="mt"><TutorChat lessonId={lessonId} exerciseId={b.exercise_id} placeholder="Demande un indice…" /></div>}
+        <div className="stack tight">
+          {hints?.list.map((h, n) => <div key={n} className="alert info small"><strong>Indice {n + 1}</strong> — <LatexText text={h} /></div>)}
+          <div className="row">
+            {(hints === null || hints.list.length < hints.available) && (
+              <button className="btn sm" disabled={busy} onClick={nextHint}>{hints === null ? "Un indice ?" : `Indice ${hints.list.length + 1}`}</button>
+            )}
+            {hints !== null && hints.list.length >= hints.available && (
+              <button className="btn sm ghost" onClick={() => setHelp(!help)}>{help ? "Masquer l'aide" : hints.available === 0 ? "Demander de l'aide au tuteur" : "Toujours bloqué ? Aide personnalisée"}</button>
+            )}
+          </div>
+          {help && <TutorChat lessonId={lessonId} exerciseId={b.exercise_id} placeholder="Explique où tu bloques…" />}
         </div>
       )}
     </section>
@@ -101,16 +146,10 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
                 </section>
               );
             case "qcm":
-              return <Qcm key={n} b={b} interactive={interactive} lessonId={lessonId} />;
+            case "vraifaux":
             case "numerique":
-              return (
-                <section key={n} className="card stack tight lx-qcm">
-                  <strong>Question {b.index}</strong>
-                  <div><LatexText text={b.statement} /></div>
-                  {b.answer !== undefined ? <span className="small muted">Réponse attendue : {b.answer} (tolérance {b.tolerance})</span>
-                    : <span className="small muted">Réponse numérique : correction automatique bientôt disponible.</span>}
-                </section>
-              );
+            case "courte":
+              return <QuestionBlock key={n} b={b} interactive={interactive} lessonId={lessonId} />;
             case "tikz": {
               const ready = build && build.figures[b.figure];
               return (

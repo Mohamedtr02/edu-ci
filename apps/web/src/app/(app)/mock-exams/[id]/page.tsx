@@ -2,6 +2,8 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import LatexText from "@/components/LatexText";
+import QuestionInput, { isAnswered, type Answer, type Kind } from "@/components/QuestionInput";
 import { Badge, ErrorBox, Loading, Notice, PageHead, Progress } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -34,13 +36,22 @@ export default function MockExamPage() {
           <Results examId={id} />
           <section className="card mt">
             <h2>Sujet</h2>
-            <ol>{data.questions.map((q: any) => <li key={q.exercise_id} style={{ marginBottom: 8 }}>{q.question}<div className="small muted">Bonne réponse : {q.choices[q.correct_index]}</div></li>)}</ol>
+            <ol>{data.questions.map((q: any) => <li key={q.exercise_id} style={{ marginBottom: 8 }}><LatexText text={q.question} /><div className="small muted">Bonne réponse : <LatexText text={expected(q)} /></div></li>)}</ol>
           </section>
         </>
       )}
       <p className="mt"><Link href="/mock-exams">← Tous les examens blancs</Link></p>
     </>
   );
+}
+
+/** Bonne réponse en clair, quel que soit le type de question (vue enseignant et correction). */
+function expected(q: any): string {
+  if (q.correct_indexes) return q.correct_indexes.map((i: number) => q.choices[i]).join(" ; ");
+  if (q.value !== undefined) return `${q.value}${q.unit ? ` ${q.unit}` : ""}${q.tolerance && Number(q.tolerance) ? ` (± ${q.tolerance})` : ""}`;
+  if (q.accepted) return q.accepted.join(" ; ");
+  if (q.correct_index !== undefined && q.correct_index !== null) return q.kind === "vrai_faux" ? ["Vrai", "Faux"][q.correct_index] : q.choices[q.correct_index];
+  return "";
 }
 
 function Results({ examId }: { examId: string }) {
@@ -73,14 +84,14 @@ function Taking({ exam, attempt }: { exam: any; attempt: { attempt_id: number; d
   const router = useRouter();
   // Réponses conservées pendant l'onglet : un rechargement de page ne fait pas perdre la copie.
   const storeKey = `edu_ci_exam_${attempt.attempt_id}`;
-  const [answers, setAnswersState] = useState<Record<string, number>>(() => {
+  const [answers, setAnswersState] = useState<Record<string, Answer>>(() => {
     try {
       return JSON.parse(window.sessionStorage.getItem(storeKey) ?? "{}");
     } catch {
       return {};
     }
   });
-  const setAnswers = (next: Record<string, number>) => {
+  const setAnswers = (next: Record<string, Answer>) => {
     setAnswersState(next);
     try {
       window.sessionStorage.setItem(storeKey, JSON.stringify(next));
@@ -121,7 +132,7 @@ function Taking({ exam, attempt }: { exam: any; attempt: { attempt_id: number; d
 
   const mm = String(Math.floor(left / 60)).padStart(2, "0");
   const ss = String(left % 60).padStart(2, "0");
-  const answered = Object.keys(answers).length;
+  const answered = exam.questions.filter((q: any) => isAnswered((q.kind ?? "qcm") as Kind, answers[q.exercise_id])).length;
 
   return (
     <>
@@ -135,15 +146,16 @@ function Taking({ exam, attempt }: { exam: any; attempt: { attempt_id: number; d
       <div className="stack mt">
         {exam.questions.map((q: any, n: number) => (
           <section className="card stack" key={q.exercise_id}>
-            <strong>Question {n + 1}</strong>
-            <p style={{ margin: 0 }}>{q.question}</p>
-            <div className="stack tight" role="radiogroup" aria-label={`Réponses question ${n + 1}`}>
-              {q.choices.map((c: string, i: number) => (
-                <button key={i} role="radio" aria-checked={answers[q.exercise_id] === i} className={`choice ${answers[q.exercise_id] === i ? "selected" : ""}`} onClick={() => setAnswers({ ...answers, [q.exercise_id]: i })}>
-                  <strong>{String.fromCharCode(65 + i)}.</strong> <span>{c}</span>
-                </button>
-              ))}
-            </div>
+            <div className="row between"><strong>Question {n + 1}</strong>{q.points > 1 && <span className="small muted">{q.points} points</span>}</div>
+            <div><LatexText text={q.question} /></div>
+            <QuestionInput
+              kind={(q.kind ?? "qcm") as Kind}
+              choices={q.choices}
+              unit={q.unit}
+              value={answers[q.exercise_id]}
+              label={`Réponse à la question ${n + 1}`}
+              onChange={(v) => setAnswers({ ...answers, [q.exercise_id]: v })}
+            />
           </section>
         ))}
       </div>
