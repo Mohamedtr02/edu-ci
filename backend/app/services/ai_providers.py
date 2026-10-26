@@ -5,6 +5,7 @@
   compatible OpenAI : un seul client HTTP suffit, seule l'URL de base change.
 """
 import logging
+import time
 
 import httpx
 
@@ -13,6 +14,7 @@ from app.services.ai_config import PROVIDERS, AIConfig
 log = logging.getLogger(__name__)
 
 TIMEOUT = 120.0
+RETRY_DELAY = 2.0  # secondes avant la nouvelle tentative
 # Modèles qui acceptent le repli automatique côté serveur en cas de refus de sécurité.
 ANTHROPIC_FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
 
@@ -75,6 +77,8 @@ def _openai_error(provider: str, r: httpx.Response) -> ProviderError:
         return ProviderError(f"Clé API {label} refusée.")
     if r.status_code == 404:
         return ProviderError(f"Modèle ou adresse introuvable chez {label}. {msg or ''}".strip())
+    if r.status_code == 503 or "high demand" in msg.lower() or "overloaded" in msg.lower():
+        return ProviderError(f"{label} est surchargé en ce moment (forte demande) : réessaie dans quelques minutes, ou choisis un autre modèle ou fournisseur.")
     if r.status_code == 429:
         if any(w in msg.lower() for w in ("credit", "quota", "billing")):
             return ProviderError(f"Plus de crédit chez {label} : recharge le compte ou change de fournisseur. ({msg})")
@@ -119,19 +123,39 @@ def chat(cfg: AIConfig, *, provider: str, model: str, system: str, messages: lis
         return ChatText.of("".join(b.text for b in response.content if b.type == "text").strip(), *tokens)
 
     payload = {"model": model, "messages": [{"role": "system", "content": system}, *messages]}
-    try:
-        r = httpx.post(f"{_base(cfg, provider)}/chat/completions", json=payload, headers=_headers(cfg, provider), timeout=TIMEOUT)
-    except httpx.HTTPError as e:
-        raise ProviderError(f"Impossible de joindre {PROVIDERS[provider].label}.") from e
-    if r.status_code >= 400:
-        raise _openai_error(provider, r)
+    r = _post(cfg, provider, "/chat/completions", payload)
     try:
         body = r.json()
-        text = (body["choices"][0]["message"]["content"] or "").strip()
-    except (KeyError, IndexError, ValueError) as e:
+        choice = body["choices"][0]
+        text = ((choice.get("message") or {}).get("content") or "").strip()
+    except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e:
         raise ProviderError("Réponse du fournisseur illisible.") from e
+    if not text and choice.get("finish_reason") == "length":
+        # Modèles qui « réfléchissent » (Gemini 2.5/3…) : la limite de jetons a été atteinte avant la réponse.
+        raise ProviderError(f"{PROVIDERS[provider].label} n'a pas eu le temps de répondre (limite de longueur atteinte) : réessaie, ou choisis un modèle plus rapide.")
     usage = body.get("usage") or {}
     return ChatText.of(text, usage.get("prompt_tokens"), usage.get("completion_tokens"))
+
+
+RETRY_STATUSES = (429, 500, 502, 503, 504)  # surcharge passagère du fournisseur (« high demand »…)
+
+
+def _post(cfg: AIConfig, provider: str, path: str, payload: dict) -> httpx.Response:
+    """Appel à une API compatible OpenAI, avec une nouvelle tentative après une surcharge passagère."""
+    for attempt in range(2):
+        try:
+            r = httpx.post(f"{_base(cfg, provider)}{path}", json=payload, headers=_headers(cfg, provider), timeout=TIMEOUT)
+        except httpx.TimeoutException as e:
+            raise ProviderError(f"{PROVIDERS[provider].label} met trop de temps à répondre : réessaie dans un instant.") from e
+        except httpx.HTTPError as e:
+            raise ProviderError(f"Impossible de joindre {PROVIDERS[provider].label}.") from e
+        if r.status_code in RETRY_STATUSES and attempt == 0:
+            time.sleep(RETRY_DELAY)
+            continue
+        if r.status_code >= 400:
+            raise _openai_error(provider, r)
+        return r
+    raise _openai_error(provider, r)
 
 
 def embed(cfg: AIConfig, texts: list[str], *, provider: str | None = None, model: str | None = None) -> list[list[float]]:
@@ -145,14 +169,12 @@ def embed(cfg: AIConfig, texts: list[str], *, provider: str | None = None, model
     out: list[list[float]] = []
     for i in range(0, len(texts), 64):
         batch = texts[i : i + 64]
+        r = _post(cfg, provider, "/embeddings", {"model": model, "input": batch})
         try:
-            r = httpx.post(f"{_base(cfg, provider)}/embeddings", json={"model": model, "input": batch}, headers=_headers(cfg, provider), timeout=TIMEOUT)
-        except httpx.HTTPError as e:
-            raise ProviderError(f"Impossible de joindre {PROVIDERS[provider].label}.") from e
-        if r.status_code >= 400:
-            raise _openai_error(provider, r)
-        data = sorted(r.json()["data"], key=lambda d: d.get("index", 0))
-        out.extend(d["embedding"] for d in data)
+            data = sorted(r.json()["data"], key=lambda d: d.get("index", 0))
+            out.extend(d["embedding"] for d in data)
+        except (KeyError, ValueError, TypeError, AttributeError) as e:
+            raise ProviderError(f"Réponse d'embeddings illisible ({PROVIDERS[provider].label}).") from e
     return out
 
 

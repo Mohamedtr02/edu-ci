@@ -1,5 +1,9 @@
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+import logging
+import uuid
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -33,6 +37,16 @@ app = FastAPI(
     description="API de la plateforme éducative Edu-CI",
     version="0.3.0",
 )
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    """Erreur imprévue : message lisible avec une référence (au lieu d'un « Internal Server Error » brut), détail
+    complet dans le journal du serveur (Render → Logs) pour retrouver la cause avec cette référence."""
+    ref = uuid.uuid4().hex[:8]
+    logging.getLogger("edu-ci").exception("Erreur imprévue %s sur %s %s", ref, request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": f"Erreur interne du serveur (référence {ref}). Réessaie ; si cela recommence, "
+                                                             f"transmets cette référence à l'administrateur."})
+
 
 # Le frontend appelle l'API via un proxy same-origin (/api/*), le CORS ne sert
 # qu'aux outils externes ou à l'accès direct pendant le développement.

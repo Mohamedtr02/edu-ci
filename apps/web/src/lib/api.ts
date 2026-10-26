@@ -10,7 +10,7 @@ export class ApiError extends Error {
 
 type Query = Record<string, string | number | boolean | null | undefined>;
 
-function detailToText(detail: unknown): string {
+function detailToText(detail: unknown, status?: number): string {
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) {
     return detail
@@ -18,6 +18,10 @@ function detailToText(detail: unknown): string {
       .filter(Boolean)
       .join(" · ");
   }
+  // Réponse sans explication : le plus souvent l'hébergeur (service qui démarre, délai dépassé).
+  if (status === 502 || status === 503 || status === 504)
+    return `Le serveur ne répond pas pour l'instant (erreur ${status}) : il démarre peut-être (hébergement gratuit) ou la demande a pris trop de temps. Réessaie dans une minute.`;
+  if (status) return `Une erreur est survenue (code ${status}).`;
   return "Une erreur est survenue.";
 }
 
@@ -56,7 +60,7 @@ export async function api<T = any>(
   if (res.status === 401 && !path.startsWith("/auth/") && typeof window !== "undefined") {
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   }
-  if (!res.ok) throw new ApiError(res.status, detailToText(data?.detail), data);
+  if (!res.ok) throw new ApiError(res.status, detailToText(data?.detail, res.status), data);
   return data as T;
 }
 
