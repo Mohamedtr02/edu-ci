@@ -92,6 +92,8 @@ export interface Progress {
   sessions: { week_planned: number; week_done: number; late: number };
   preparations: { done: number; pending: number; overdue: number };
   mock_exams: { attempt_id: number; title: string; score: number; max_score: number; date: string }[];
+  /** Auto-évaluations des démonstrations (suivi, pas une note). */
+  self_checks?: { lesson_id: number; lesson_title: string; label: string; statement: string; checked: number; total: number; date: string }[];
 }
 
 export interface OfficialExam {

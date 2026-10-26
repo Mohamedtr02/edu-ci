@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         168 tests (pytest)
+  tests/         169 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -164,6 +164,8 @@ auto-évaluation, 🔴 aucun QCM) ; l'aperçu signale, sans IA, une bonne répon
 - *auto-évaluation guidée* (`\begin{question}[type=demonstration]` avec `\reponse` et `\critere`) : l'élève rédige sur
   son cahier, révèle la réponse attendue et les critères, coche ceux qu'il a atteints ; enregistré pour le suivi,
   sans note.
+  L'enseignant voit, dans la page de sa classe, la part d'élèves qui ont atteint chaque critère (l'étape à
+  reprendre en classe) et le détail par élève ; l'élève et ses parents les retrouvent dans le suivi.
 
 **Évaluations par exercice.** Dans la banque, « Tout l'exercice » sélectionne toutes ses questions. Dans l'évaluation,
 elles restent groupées dans l'ordre de la leçon, avec l'énoncé commun (texte, figures, images) affiché une fois et le

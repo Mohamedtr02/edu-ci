@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import ClassSelfAssessments from "@/components/SelfAssessments";
 import { Badge, ErrorBox, Loading, PageHead, Progress } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -83,6 +84,7 @@ export default function ClassDetail() {
             <ul className="list">{data.hard_lessons.map((l: any) => <li key={l.lesson_id} className="row between"><Link href={`/lessons/${l.lesson_id}`}>{l.lesson_title}</Link><span className="muted small">{l.students_in_difficulty} élève(s) en difficulté</span></li>)}</ul>
           )}
         </section>
+        <ClassSelfAssessments classId={id} />
       </div>
       <p className="mt"><Link href="/classes">← Mes classes</Link></p>
     </>

@@ -115,6 +115,38 @@ def test_guided_self_assessment(seeded, make_admin, make_user, db):
     assert make_user("teacher").post(f"{path}/reveal").status_code == 403
 
 
+def test_teacher_sees_self_assessments_by_criterion_and_by_student(seeded, make_admin, make_user):
+    admin = make_admin()
+    lid = publish(admin)
+    teacher = make_user("teacher")  # maths
+    k = teacher.post("/classes", {"name": "3e B", "level": "3e"}).json()
+    alice, bob, chloe = (make_user("student", name=n) for n in ("Alice", "Bob", "Chloé"))
+    for s in (alice, bob, chloe):
+        s.post("/classes/join", {"code": k["join_code"]})
+    path = f"/lessons/{lid}/self-check/parite.c"
+    for s, checked in ((alice, [0, 1, 2]), (bob, [0])):
+        s.post(f"{path}/reveal")
+        s.put(path, {"checked": checked})
+    chloe.post(f"{path}/reveal")  # réponse vue, pas encore évaluée
+    demos = teacher.get(f"/classes/{k['id']}/self-assessments").json()["demonstrations"]
+    assert len(demos) == 1
+    d = demos[0]
+    assert d["uid"] == "parite.c" and d["label"] == "c" and d["exercise"]["title"] == "Carré d'un nombre pair"
+    assert [(c["count"], c["percent"]) for c in d["criteria"]] == [(2, 100), (1, 50), (1, 50)]
+    assert d["submitted"] == 2 and d["revealed"] == 3 and d["not_started"] == []
+    detail = {s["full_name"]: s for s in d["students"]}
+    assert detail["Alice"]["checked"] == [0, 1, 2] and detail["Chloé"]["submitted_at"] is None
+    # un collègue d'une autre matière ne voit pas les démonstrations de maths ; un élève n'y a pas accès
+    french = make_user("teacher", subject="francais")
+    french.post("/classes/join-as-teacher", {"code": teacher.get(f"/classes/{k['id']}").json()["teacher_code"]})
+    assert french.get(f"/classes/{k['id']}/self-assessments").json()["demonstrations"] == []
+    assert alice.get(f"/classes/{k['id']}/self-assessments").status_code == 403
+    assert make_user("teacher").get(f"/classes/{k['id']}/self-assessments").status_code in (403, 404)
+    # l'élève (et ses parents) retrouvent leur auto-évaluation dans le suivi
+    checks = bob.get("/progress").json()["self_checks"]
+    assert checks == [{**checks[0], "lesson_title": checks[0]["lesson_title"], "label": "c", "checked": 1, "total": 3}]
+
+
 def test_evaluation_by_whole_exercise_keeps_statement_and_figures(seeded, make_admin, make_user, db):
     from app.models import Exercise, MockExam
     from app.services.exam_pdf import exam_latex

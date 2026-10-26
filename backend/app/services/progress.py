@@ -18,6 +18,7 @@ from app.models import (
     Subject,
     User,
 )
+from app.services.self_assessments import student_self_checks
 
 
 def _latest_attempts(db: Session, student_id: int):
@@ -111,6 +112,7 @@ def student_progress(db: Session, student: User) -> dict:
         "sessions": sessions,
         "preparations": preparations,
         "mock_exams": mock_exams,
+        "self_checks": student_self_checks(db, student),
     }
 
 

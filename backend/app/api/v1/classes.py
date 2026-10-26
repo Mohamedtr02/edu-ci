@@ -22,6 +22,7 @@ from app.models import (
     User,
 )
 from app.services.access import teacher_class_ids, teacher_subject_in_class
+from app.services.self_assessments import class_self_assessments
 from app.services.preparation import delete_pending_steps, generate_preparations
 from app.services.progress import _latest_attempts
 
@@ -210,6 +211,14 @@ def remove_member(class_id: int, student_id: int, user: User = Depends(require_r
     delete_pending_steps(db, list(db.scalars(select(Assignment.id).where(Assignment.class_id == c.id))), student_id)
     db.delete(m)
     db.commit()
+
+
+@router.get("/{class_id}/self-assessments")
+def class_self_assessments_route(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+    """Auto-évaluations des démonstrations : réussite par critère et détail par élève (matière de l'enseignant)."""
+    c = own_class(db, user, class_id)
+    subject_id = teacher_subject_in_class(db, user.id, c.id) if user.role == "teacher" else None
+    return {"demonstrations": class_self_assessments(db, c.id, subject_id)}
 
 
 @router.get("/{class_id}/results")

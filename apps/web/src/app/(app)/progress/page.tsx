@@ -58,6 +58,20 @@ export default function ProgressPage() {
             </ul>
           )}
         </section>
+        {(data.self_checks?.length ?? 0) > 0 && (
+          <section className="card">
+            <h2>Auto-évaluations des démonstrations</h2>
+            <p className="small muted" style={{ marginTop: 0 }}>Critères que l&apos;élève pense avoir atteints après avoir comparé sa rédaction avec la réponse attendue (pas une note).</p>
+            <ul className="list">
+              {data.self_checks!.map((c, k) => (
+                <li key={k} className="row between">
+                  <span><Link href={`/lessons/${c.lesson_id}`}>{c.lesson_title}</Link>{c.label ? ` — ${c.label})` : ""} <span className="muted small">{c.statement}</span></span>
+                  <span>{c.checked}/{c.total} <span className="muted small">· {fmtDate(c.date)}</span></span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </>
   );
