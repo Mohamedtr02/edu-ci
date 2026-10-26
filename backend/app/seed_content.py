@@ -10,6 +10,11 @@ SUBJECTS = [
     ("anglais", "Anglais"),
     ("svt", "SVT"),
     ("histgeo", "Histoire-Géographie"),
+    ("physchim", "Physique-Chimie"),
+    ("philo", "Philosophie"),
+    ("espagnol", "Espagnol"),
+    ("allemand", "Allemand"),
+    ("edhc", "EDHC"),
 ]
 
 
