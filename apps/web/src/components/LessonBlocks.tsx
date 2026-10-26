@@ -16,9 +16,12 @@ export type Block =
   | { type: "image"; path: string; width: string | null; caption: string | null; asset_id?: number | null; alt?: string; line: number }
   | { type: "raw"; env: string; content: string; line: number }
   /** Correction détaillée d'un exercice : contenu absent (locked) tant que l'élève n'a pas répondu aux questions liées. */
-  | { type: "correction"; index: number; questions: string[]; locked?: boolean; items?: Block[]; content?: string; line: number };
+  | { type: "correction"; index: number; questions: string[]; locked?: boolean; items?: Block[]; content?: string; line: number }
+  | { type: "exercice"; uid: string; number: number; title: string | null; level: string | null; auto_id?: boolean; items: Block[]; line: number }
+  /** Sous-question : réponse attendue et critères présents seulement pour l'équipe pédagogique. */
+  | { type: "sousquestion"; uid: string; label: string; format: "qcm" | "autoeval"; bareme?: string | null; items: Block[]; answer?: string | null; criteria?: string[]; qcm_keys: string[]; line: number };
 
-type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; shared_correction?: number; exercise_id?: number | null; line: number };
+type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; shared_correction?: number; exercise_id?: number | null; exercise?: string | null; subquestion?: string | null; line: number };
 export type Question =
   | (QuestionBase & { type: "qcm"; choices: { text: string; correct?: boolean }[]; multi?: boolean; scoring?: string })
   | (QuestionBase & { type: "vraifaux"; answer?: string })
@@ -86,7 +89,7 @@ function QuestionBlock({ b, interactive, lessonId, onCorrectionUnlocked }: { b: 
   return (
     <section className="card stack tight lx-qcm">
       <div className="row between">
-        <strong>Question {b.index}</strong>
+        <strong>{b.subquestion ? "QCM" : `Question ${b.index}`}</strong>
         {b.difficulty && b.difficulty > 1 && <span className="small muted">Difficulté {"★".repeat(b.difficulty)}</span>}
       </div>
       <div><LatexText text={b.statement} /></div>
@@ -166,6 +169,35 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
             case "numerique":
             case "courte":
               return <QuestionBlock key={n} b={b} interactive={interactive} lessonId={lessonId} onCorrectionUnlocked={onCorrectionUnlocked} />;
+            case "exercice":
+              return (
+                <section key={n} className="lx-exercice" {...clickable(b.line)}>
+                  <div className="lx-exo-title">
+                    Exercice {b.number}{b.title && <> — <LatexText text={b.title} /></>}
+                    {b.level && <span className="badge" style={{ marginLeft: 8 }}>{b.level}</span>}
+                  </div>
+                  <div className="lx-bloc-items">{b.items.map(render)}</div>
+                </section>
+              );
+            case "sousquestion":
+              return (
+                <div key={n} className="lx-subq" {...clickable(b.line)}>
+                  <div className="lx-subq-head">
+                    <strong>{b.label})</strong>
+                    {b.format === "autoeval" && <span className="badge warn">À rédiger</span>}
+                  </div>
+                  <div className="lx-bloc-items">{b.items.map(render)}</div>
+                  {b.format === "autoeval" && b.answer === undefined && (
+                    <div className="small muted">Rédige ta réponse sur ton cahier, puis compare-la avec la correction de l&apos;exercice.</div>
+                  )}
+                  {b.answer !== undefined && (b.answer || (b.criteria?.length ?? 0) > 0) && (  // équipe pédagogique
+                    <div className="small muted">
+                      {b.answer && <div>Réponse attendue : <LatexText text={b.answer} /></div>}
+                      {b.criteria?.map((c, k) => <div key={k}>Critère : <LatexText text={c} /></div>)}
+                    </div>
+                  )}
+                </div>
+              );
             case "correction": {
               const count = b.questions.length;
               if (b.locked)

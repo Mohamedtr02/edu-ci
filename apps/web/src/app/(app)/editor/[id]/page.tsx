@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import LatexEditor, { type LatexEditorHandle } from "@/components/LatexEditor";
+import LatexText from "@/components/LatexText";
 import LessonBlocks, { type Block, type PreviewFigure } from "@/components/LessonBlocks";
 import { Badge, Empty, ErrorBox, Field, Loading, Modal, Notice, Tabs } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -21,7 +22,11 @@ interface EditData {
   versions: Version[];
   build: Build | null;
 }
-type Tab = "apercu" | "pdf" | "fichiers" | "ia" | "versions";
+type Tab = "apercu" | "exercices" | "pdf" | "fichiers" | "ia" | "versions";
+type ExerciseSummary = {
+  uid: string; number: number; title: string | null; line: number; auto_id: boolean;
+  questions: { uid: string; label: string; format: string; status: "qcm" | "aucun" | "autoeval"; line: number; qcm: number; answer: boolean; correction: boolean; statement: string }[];
+};
 
 const SNIPPETS: [string, string][] = [
   ["Section", "\\section{Titre}\n"],
@@ -30,6 +35,8 @@ const SNIPPETS: [string, string][] = [
   ["Théorème", "\\begin{theoreme}\n\n\\end{theoreme}\n"],
   ["Méthode", "\\begin{methode}[Titre]\n\n\\end{methode}\n"],
   ["Exemple", "\\begin{exemple}\n\n\\end{exemple}\n"],
+  ["Exercice", "\\begin{exercice}[titre={Titre de l'exercice}]\nÉnoncé commun.\n\\begin{question}\n  Première question.\n  \\reponse{réponse attendue}\n  \\begin{qcm}{Énoncé du QCM}\n    \\bonne{bonne réponse}\n    \\mauvaise{réponse fausse}\n  \\end{qcm}\n\\end{question}\n\\begin{question}[type=demonstration]\n  Démontre que…\n  \\critere{étape attendue}\n\\end{question}\n\\correction{Correction détaillée de l'exercice.}\n\\end{exercice}\n"],
+  ["Sous-question", "\\begin{question}\n  Énoncé.\n  \\reponse{réponse attendue}\n\\end{question}\n"],
   ["QCM", "\\begin{qcm}{Énoncé de la question}\n  \\bonne{bonne réponse}\n  \\mauvaise{réponse fausse}\n  \\mauvaise{réponse fausse}\n  \\indice{indice facultatif}\n\\end{qcm}\n"],
   ["QCM multiple", "\\begin{qcm}[partiel]{Énoncé (plusieurs réponses)}\n  \\bonne{…}\n  \\bonne{…}\n  \\mauvaise{…}\n\\end{qcm}\n"],
   ["Vrai / faux", "\\begin{vraifaux}{Affirmation}{vrai}\n  \\correction{…}\n\\end{vraifaux}\n"],
@@ -50,7 +57,7 @@ const SNIPPETS: [string, string][] = [
 
 /** Codes des figures TikZ de l'aperçu (blocs illustrés compris), pour ne redemander les figures que s'ils changent. */
 function tikzSources(blocks: Block[]): string[] {
-  return blocks.flatMap((b) => (b.type === "tikz" ? [b.source] : (b.type === "bloc" || b.type === "correction") && b.items ? tikzSources(b.items) : []));
+  return blocks.flatMap((b) => (b.type === "tikz" ? [b.source] : "items" in b && b.items ? tikzSources(b.items) : []));
 }
 
 export default function EditorPage() {
@@ -68,7 +75,7 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
   const editor = useRef<LatexEditorHandle>(null);
   const [source, setSource] = useState(initial.source);
   const [saved, setSaved] = useState<"ok" | "saving" | "dirty" | "error">("ok");
-  const [preview, setPreview] = useState<{ meta: any; blocks: Block[]; warnings: Warn[] } | null>(null);
+  const [preview, setPreview] = useState<{ meta: any; blocks: Block[]; warnings: Warn[]; exercises?: ExerciseSummary[] } | null>(null);
   const [previewSource, setPreviewSource] = useState("");
   const [figures, setFigures] = useState<PreviewFigure[] | null>(null);
   const [build, setBuild] = useState<Build | null>(initial.build);
@@ -102,7 +109,7 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
   // Aperçu instantané (lecture du LaTeX par le serveur, sans compilation).
   useEffect(() => {
     const t = setTimeout(() => {
-      api<{ meta: any; blocks: Block[]; warnings: Warn[] }>("/latex/preview", { body: { source, lesson_id: lessonId } })
+      api<{ meta: any; blocks: Block[]; warnings: Warn[]; exercises: ExerciseSummary[] }>("/latex/preview", { body: { source, lesson_id: lessonId } })
         .then((p) => { setPreview(p); setPreviewSource(source); })
         .catch(() => {});
     }, 500);
@@ -222,6 +229,7 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
             onChange={setTab}
             tabs={[
               { id: "apercu", label: `Aperçu${warnings.length ? ` (${warnings.length})` : ""}` },
+              { id: "exercices", label: `Exercices${preview?.exercises?.length ? ` (${preview.exercises.length})` : ""}` },
               { id: "pdf", label: "PDF" },
               { id: "fichiers", label: `Fichiers (${assets.length})` },
               { id: "ia", label: "IA" },
@@ -246,6 +254,20 @@ function Editor({ initial, isAdmin, onReload }: { initial: EditData; isAdmin: bo
               )}
               <p className="small muted">Aperçu immédiat, tel que l&apos;élève le verra sur téléphone. Les figures TikZ apparaissent après la frappe (de quelques secondes à une ou deux minutes sur l&apos;hébergement gratuit) ; la mise en page exacte est dans le PDF.</p>
             </div>
+          )}
+          {tab === "exercices" && (
+            <ExercisesTab
+              exercises={preview?.exercises ?? []}
+              onLine={(l) => editor.current?.gotoLine(l)}
+              onStamp={() => run(async () => {
+                const r = await api<{ source: string; added: number }>("/latex/stamp-ids", { body: { source } });
+                if (r.added) {
+                  editor.current?.setValue(r.source);
+                  setSource(r.source);
+                }
+                setNotice(r.added ? `${r.added} identifiant(s) ajouté(s) dans le LaTeX (Ctrl+Z pour annuler).` : "Tous les exercices et sous-questions ont déjà un identifiant.");
+              })}
+            />
           )}
           {tab === "pdf" && <PdfTab build={build} compiler={initial.compiler} onLine={(l) => editor.current?.gotoLine(l)} />}
           {tab === "fichiers" && (
@@ -602,6 +624,58 @@ function AiTab({ lessonId, isAdmin, source, onInsert, onReplace }: {
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+
+const STATUS: Record<string, { icon: string; label: string }> = {
+  qcm: { icon: "✅", label: "corrigée automatiquement" },
+  autoeval: { icon: "📝", label: "auto-évaluation (démonstration)" },
+  aucun: { icon: "🔴", label: "aucun QCM" },
+};
+
+/** Exercices et sous-questions de la leçon : couverture par les QCM, identifiants, vérifications. */
+function ExercisesTab({ exercises, onLine, onStamp }: { exercises: ExerciseSummary[]; onLine: (l: number) => void; onStamp: () => void }) {
+  if (exercises.length === 0)
+    return (
+      <Empty>
+        Aucun exercice structuré. Écris {"\\begin{exercice}[id=ex1, titre={…}]"} avec des {"\\begin{question}"} pour que chaque sous-question soit suivie
+        (QCM, réponse attendue avec {"\\reponse{…}"}, correction).
+      </Empty>
+    );
+  const all = exercises.flatMap((e) => e.questions);
+  const missingIds = exercises.some((e) => e.auto_id);
+  return (
+    <div className="stack">
+      <div className="row between">
+        <span className="small">
+          {all.length} sous-question(s) : {all.filter((q) => q.status === "qcm").length} ✅ · {all.filter((q) => q.status === "autoeval").length} 📝 · {all.filter((q) => q.status === "aucun").length} 🔴
+        </span>
+        <button className={`btn sm ${missingIds ? "primary" : ""}`} onClick={onStamp} title="Ajoute id=… aux exercices et sous-questions qui n'en ont pas : les réponses des élèves y restent rattachées même si tu réorganises.">Numéroter</button>
+      </div>
+      {missingIds && <Notice>Des exercices n&apos;ont pas encore d&apos;identifiant : clique sur « Numéroter » avant de valider, pour que les réponses des élèves restent rattachées aux bonnes questions.</Notice>}
+      {exercises.map((e) => (
+        <section key={e.uid} className="card flat stack tight">
+          <div className="row between">
+            <strong className="editor-warn" onClick={() => onLine(e.line)}>Exercice {e.number}{e.title ? ` — ${e.title}` : ""}</strong>
+            <code className="small">{e.auto_id ? "sans id" : e.uid}</code>
+          </div>
+          {e.questions.length === 0 ? <span className="small muted">Aucune sous-question.</span> : (
+            <ul className="list small">
+              {e.questions.map((q) => (
+                <li key={q.uid} className="editor-warn" onClick={() => onLine(q.line)} title={STATUS[q.status].label}>
+                  {STATUS[q.status].icon} <strong>{q.label})</strong> {q.statement ? <span className="clamp2"><LatexText text={q.statement} /></span> : <span className="muted">(sans texte)</span>}
+                  <div className="muted">
+                    {STATUS[q.status].label}{q.qcm > 1 ? ` (${q.qcm} QCM)` : ""} · {q.answer ? "réponse attendue ✓" : "pas de \\reponse"} · {q.correction ? "correction ✓" : "pas de correction"}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ))}
+      <p className="small muted">Les vérifications détaillées (QCM qui ne correspond pas à la réponse attendue, identifiants en double…) sont dans l&apos;onglet Aperçu ; une erreur empêche de créer une version.</p>
     </div>
   );
 }

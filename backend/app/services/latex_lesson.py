@@ -54,6 +54,74 @@ PRELOADED_PACKAGES = CLASS_PACKAGES | {
 FIGURE_IN_BLOC_RE = re.compile(r"\\begin\s*\{tikzpicture\}|\\includegraphics|\\correction\b")
 
 
+HIDDEN_CMD_RE = re.compile(r"\\(reponse|critere)\s*(?=\{)")
+ID_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+
+
+def parse_keyvals(text: str) -> dict:
+    """[id=ex1, titre={Somme, différence}, niveau=fixation] -> dict (virgules entre accolades respectées)."""
+    out: dict = {}
+    for part in _split_top(text):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            v = v.strip()
+            if v.startswith("{") and v.endswith("}"):
+                v = v[1:-1].strip()
+            out[normalize_word(k)] = v
+        elif part.strip():
+            out[normalize_word(part)] = True
+    return out
+
+
+def normalize_answer(text: str) -> str:
+    """Forme comparable d'une réponse courte : sans $, espaces ni mise en forme, virgule décimale -> point."""
+    t = text.strip().strip("$").replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+    t = re.sub(r"\\(left|right|displaystyle|,|;|!|quad)", "", t)
+    t = re.sub(r"(?<=\d),(?=\d)", ".", t)
+    t = re.sub(r"[\s$]", "", t).rstrip(".")
+    return normalize_word(t)
+
+
+def _number(text: str) -> float | None:
+    t = normalize_answer(text)
+    m = re.fullmatch(r"\\frac\{(-?[\d.]+)\}\{(-?[\d.]+)\}", t) or re.fullmatch(r"(-?[\d.]+)/(-?[\d.]+)", t)
+    try:
+        if m:
+            return float(m.group(1)) / float(m.group(2))
+        return float(t)
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def answer_mismatch(q: dict, answer: str | None) -> str | None:
+    """Message si la bonne réponse d'un QCM ne correspond pas à la réponse attendue de la sous-question.
+    Seulement pour une réponse courte : une réponse rédigée (démonstration) ne se compare pas."""
+    if not answer or len(normalize_answer(answer)) > 40:
+        return None
+    expected = [a for a in (x.strip() for x in answer.split(";")) if a]
+
+    def same(a: str, b: str) -> bool:
+        na, nb = _number(a), _number(b)
+        return normalize_answer(a) == normalize_answer(b) or (na is not None and nb is not None and abs(na - nb) < 1e-9)
+
+    if q["type"] == "qcm":
+        good = [c["text"] for c in q.get("choices", []) if c["correct"]]
+        if good and not all(any(same(g, e) for e in expected) for g in good):
+            return f"la bonne réponse du QCM (« {' ; '.join(good)} ») ne correspond pas à la réponse attendue (« {answer} ») : vérifie."
+    elif q["type"] == "numerique":
+        value, tol = _number(q.get("answer", "")), _number(q.get("tolerance", "0") or "0") or 0
+        target = _number(expected[0]) if expected else None
+        if value is not None and target is not None and abs(value - target) > tol + 1e-9:
+            return f"la réponse numérique ({q['answer']}) ne correspond pas à la réponse attendue ({answer}) : vérifie."
+    elif q["type"] == "vraifaux":
+        if normalize_answer(expected[0]) in ("vrai", "faux") and normalize_answer(expected[0]) != q.get("answer"):
+            return f"le vrai/faux attend « {q.get('answer')} » mais la réponse attendue est « {answer} » : vérifie."
+    elif q["type"] == "courte":
+        if not any(same(a, e) for a in q.get("accepted", []) for e in expected):
+            return f"aucune réponse acceptée ne correspond à la réponse attendue (« {answer} ») : vérifie."
+    return None
+
+
 def _bloc_text(b: dict) -> str:
     """Texte d'un élément de bloc illustré (les figures n'en ont pas, sauf leur légende)."""
     if b["type"] == "paragraph":
@@ -124,10 +192,12 @@ class Parsed:
     images: list = field(default_factory=list)  # chemins utilisés par \includegraphics
     figure_sources: list = field(default_factory=list)  # sources TikZ, dans l'ordre
     includes: list = field(default_factory=list)  # fichiers inclus (\input) effectivement utilisés
+    exercises: list = field(default_factory=list)  # exercices et sous-questions : couverture par les QCM (éditeur)
 
     @property
     def questions(self) -> list:
-        return [b for b in self.blocks if b["type"] in QUESTION_TYPES]
+        """Questions corrigées automatiquement, où qu'elles soient (dans un exercice, une sous-question…)."""
+        return [b for _, b in iter_blocks(self.blocks) if b["type"] in QUESTION_TYPES]
 
 
 def strip_comments(src: str) -> str:
@@ -245,6 +315,14 @@ class _Parser:
         self.pending_questions: list[str] = []
         self.questions_by_key: dict[str, dict] = {}
         self.correction_index = 0
+        # Identifiants des questions : celles d'un exercice dérivent de son id (ex1.a), stables quand on insère ou
+        # déplace des questions ; les questions libres gardent leur numéro d'ordre (q1, q2…) comme avant.
+        self.legacy_index = 0
+        self.exercise: dict | None = None  # exercice en cours : {uid, number, direct, letters}
+        self.subq: dict | None = None  # sous-question en cours : {uid, qcm, answer, criteria, count}
+        self.exercise_count = 0
+        self.structure_ids: dict[str, int] = {}  # id d'exercice ou de sous-question -> ligne
+        self.question_ids: dict[str, int] = {}  # clé de question -> ligne
         for line, name in missing:
             self.result.warnings.append({"line": line, "message": f"Fichier inclus introuvable : « {name} ». Ajoute-le dans les fichiers de la leçon.", "level": "error"})
 
@@ -320,6 +398,7 @@ class _Parser:
             self.warn(0, "Titre de la leçon manquant : ajoute \\lecon{…} dans le préambule.")
         self.check_packages(body_start if b else 0)
         self.result.blocks = self.parse_body(body_start, body_end)
+        self.check_exercises()
         return self.result
 
     def check_packages(self, preamble_end: int) -> None:
@@ -393,6 +472,13 @@ class _Parser:
                     blocks.append(self.correction_block(c, brace + 1, g[1] - 1))
                     i = text_start = g[1]
                     continue
+            elif hidden := HIDDEN_CMD_RE.match(s, c):
+                g = read_group(s, hidden.end())
+                if g:  # \reponse, \critere : jamais dans le texte affiché
+                    flush(c)
+                    self.hidden_command(hidden.group(1), g[0].strip(), c)
+                    i = text_start = g[1]
+                    continue
             elif s.startswith("\\numerique", c):
                 args, j = [], c + len("\\numerique")
                 for _ in range(3):
@@ -414,16 +500,124 @@ class _Parser:
     def _nested(self, start: int, end: int) -> list:
         """Contenu d'un bloc (bloc illustré, correction) : les questions qui s'y trouveraient sont ignorées et ne
         changent ni la numérotation des questions (donc leurs exercices) ni l'exercice en cours."""
-        q_index, pending = self.q_index, list(self.pending_questions)
+        q_index, legacy, pending = self.q_index, self.legacy_index, list(self.pending_questions)
         items = []
         for item in self.parse_body(start, end):
             if item["type"] in QUESTION_TYPES:
                 self.result.warnings.append({"line": item["line"], "level": "warning",
                                              "message": "Question placée dans un bloc : sors-la du bloc pour qu'elle soit corrigée automatiquement."})
+                self.questions_by_key.pop(item["key"], None)
+                self.question_ids.pop(item["key"], None)
+                if self.subq is not None and item["key"] in self.subq["qcm"]:
+                    self.subq["qcm"].remove(item["key"])
             else:
                 items.append(item)
-        self.q_index, self.pending_questions = q_index, pending
+        self.q_index, self.legacy_index, self.pending_questions = q_index, legacy, pending
         return items
+
+    # --- Exercices et sous-questions ------------------------------------------------------------
+    def _options(self, inner_start: int) -> tuple[dict, int]:
+        s = self.src
+        opt = read_group(s, inner_start, "[", "]")
+        if opt and s[inner_start:opt[1]].lstrip().startswith("["):
+            return parse_keyvals(opt[0]), opt[1]
+        return {}, inner_start
+
+    def _check_id(self, registry: dict, ident: str, at: int, what: str) -> None:
+        if not ID_RE.fullmatch(ident):
+            self.warn(at, f"Identifiant « {ident} » invalide ({what}) : lettres, chiffres, « - » et « _ » seulement.", "error")
+        elif ident in registry:
+            self.warn(at, f"Identifiant « {ident} » déjà utilisé ligne {registry[ident]} ({what}) : chaque identifiant doit être unique.", "error")
+        else:
+            registry[ident] = self.line(at)
+
+    def exercise_block(self, at: int, inner_start: int, inner_end: int) -> dict:
+        """\\begin{exercice}[id=ex1, titre={…}, niveau=…] énoncé, sous-questions, QCM, correction \\end{exercice}"""
+        options, inner_start = self._options(inner_start)
+        if self.exercise is not None:
+            self.warn(at, "Exercice placé dans un autre exercice : ferme d'abord le premier (\\end{exercice}).", "error")
+        self.exercise_count += 1
+        number = self.exercise_count
+        uid = options.get("id") or f"ex{number}"
+        if "id" not in options:
+            self.warn(at, f"Exercice {number} sans identifiant : clique sur « Numéroter » pour l'ajouter (sinon ses réponses suivent sa position dans la leçon).")
+        self._check_id(self.structure_ids, uid, at, "exercice")
+        saved = self.exercise
+        self.exercise = {"uid": uid, "number": number, "direct": 0, "letters": 0}
+        self.pending_questions = []  # un exercice = une unité de correction
+        items = self.parse_body(inner_start, inner_end)
+        self.exercise, self.pending_questions = saved, []
+        return {"type": "exercice", "uid": uid, "number": number, "title": options.get("titre") or None,
+                "level": options.get("niveau") or None, "auto_id": "id" not in options, "items": items, "line": self.line(at)}
+
+    def subquestion_block(self, at: int, inner_start: int, inner_end: int) -> dict:
+        """\\begin{question}[id=a, type=demonstration] texte, \\reponse{…}, \\critere{…}, QCM \\end{question}"""
+        options, inner_start = self._options(inner_start)
+        ex = self.exercise
+        if ex is None:
+            self.warn(at, "\\begin{question} s'utilise dans un \\begin{exercice} … \\end{exercice}.")
+            ex = {"uid": "", "letters": 0}
+        ex["letters"] += 1
+        letter = chr(96 + ex["letters"]) if ex["letters"] <= 26 else str(ex["letters"])
+        ident = options.get("id") or letter
+        if "id" not in options and self.exercise is not None and not self.exercise.get("warned"):
+            self.exercise["warned"] = True
+            self.warn(at, "Sous-questions sans identifiant : clique sur « Numéroter » pour les figer.")
+        uid = f"{ex['uid']}.{ident}" if ex["uid"] else ident
+        self._check_id(self.structure_ids, uid, at, "sous-question")
+        saved_subq, saved_pending = self.subq, self.pending_questions
+        self.subq = {"uid": uid, "qcm": [], "answer": None, "criteria": [], "count": 0}
+        self.pending_questions = []
+        items = self.parse_body(inner_start, inner_end)
+        sq = self.subq
+        # Les QCM de la sous-question non corrigés ici le seront par la correction de l'exercice.
+        self.subq, self.pending_questions = saved_subq, saved_pending + self.pending_questions
+        kind = normalize_word(str(options.get("type", "")))
+        fmt = "autoeval" if kind in ("demonstration", "ouverte", "redaction") else "qcm"
+        return {"type": "sousquestion", "uid": uid, "label": letter, "format": fmt, "bareme": options.get("bareme") or None,
+                "items": items, "answer": sq["answer"], "criteria": sq["criteria"], "qcm_keys": sq["qcm"],
+                "auto_id": "id" not in options, "line": self.line(at)}
+
+    def hidden_command(self, name: str, text: str, at: int) -> None:
+        if self.subq is None:
+            self.warn(at, f"\\{name} s'utilise dans une sous-question (\\begin{{question}} … \\end{{question}}) : ignoré ici.")
+        elif name == "reponse":
+            self.subq["answer"] = f"{self.subq['answer']} ; {text}" if self.subq["answer"] else text
+        else:
+            self.subq["criteria"].append(text)
+
+    def check_exercises(self) -> None:
+        """Couverture des sous-questions par les QCM et cohérence avec la réponse attendue (sans IA)."""
+        for _, ex in iter_blocks(self.result.blocks):
+            if ex["type"] != "exercice":
+                continue
+            ex_corrected = any(b["type"] == "correction" for b in ex["items"])
+            summary = {"uid": ex["uid"], "number": ex["number"], "title": ex["title"], "line": ex["line"], "auto_id": ex["auto_id"], "questions": []}
+            for _, sq in iter_blocks(ex["items"]):
+                if sq["type"] != "sousquestion":
+                    continue
+                qcms = [self.questions_by_key[k] for k in sq["qcm_keys"] if k in self.questions_by_key]
+                corrected = ex_corrected or any(b["type"] == "correction" for b in sq["items"]) or any(q.get("correction") for q in qcms)
+                where = f"Exercice {ex['number']}, question {sq['label']})"
+                if sq["format"] == "qcm" and not qcms:
+                    status = "aucun"
+                    self.result.warnings.append({"line": sq["line"], "level": "warning",
+                                                 "message": f"{where} : aucune question corrigée automatiquement. Ajoute un QCM, ou indique type=demonstration pour une auto-évaluation."})
+                else:
+                    status = "qcm" if qcms else "autoeval"
+                if not sq["answer"] and not corrected:
+                    self.result.warnings.append({"line": sq["line"], "level": "warning",
+                                                 "message": f"{where} : ni réponse attendue (\\reponse{{…}}) ni correction."})
+                for q in qcms:
+                    problem = answer_mismatch(q, sq["answer"])
+                    if problem:
+                        self.result.warnings.append({"line": q["line"], "level": "warning", "message": f"{where} : {problem}"})
+                first = next((b["content"] for b in sq["items"] if b["type"] == "paragraph"), "")
+                summary["questions"].append({
+                    "uid": sq["uid"], "label": sq["label"], "format": sq["format"], "status": status, "line": sq["line"],
+                    "qcm": len(qcms), "answer": bool(sq["answer"]), "correction": corrected, "statement": first[:300],
+                })
+            self.result.exercises.append(summary)
 
     def correction_block(self, at: int, inner_start: int, inner_end: int) -> dict:
         """\\correction{…} hors d'une question : correction détaillée des questions de l'exercice en cours.
@@ -464,6 +658,10 @@ class _Parser:
             blocks.append(bloc)
         elif name in QUESTION_ENVS:
             blocks.append(self.question_block(name, at, inner_start, inner_end))
+        elif name == "exercice":
+            blocks.append(self.exercise_block(at, inner_start, inner_end))
+        elif name == "question":
+            blocks.append(self.subquestion_block(at, inner_start, inner_end))
         elif name == "tikzpicture":
             source = s[at : inner_end] + "\\end{tikzpicture}"
             self.result.figure_sources.append(source)
@@ -529,8 +727,9 @@ class _Parser:
         except ValueError:
             difficulty = 1
         b = {
-            "type": name, "index": self.q_index, "key": f"q{self.q_index}", "statement": args[0],
+            "type": name, "index": self.q_index, "key": self.question_key(str(options.get("id", "")).strip(), at), "statement": args[0],
             "hints": hints[:3], "correction": correction, "difficulty": difficulty, "line": self.line(at),
+            "exercise": self.exercise["uid"] if self.exercise else None, "subquestion": self.subq["uid"] if self.subq else None,
         }
         self.pending_questions.append(b["key"])
         self.questions_by_key[b["key"]] = b
@@ -558,6 +757,24 @@ class _Parser:
             b["accepted"] = accepted
         return b
 
+    def question_key(self, explicit: str, at: int) -> str:
+        """Identifiant d'une question (clé de son exercice en base, à laquelle les réponses des élèves sont rattachées)."""
+        if self.subq is not None:  # QCM d'une sous-question : ex1.a, puis ex1.a.2 s'il y en a plusieurs
+            self.subq["count"] += 1
+            n = self.subq["count"]
+            key = f"{self.subq['uid']}.{explicit}" if explicit else (self.subq["uid"] if n == 1 else f"{self.subq['uid']}.{n}")
+            self.subq["qcm"].append(key)
+        elif self.exercise is not None:  # QCM directement dans l'exercice : ex1.q1…
+            self.exercise["direct"] += 1
+            key = f"{self.exercise['uid']}.{explicit or 'q' + str(self.exercise['direct'])}"
+        elif explicit:
+            key = explicit
+        else:  # question libre : numéro d'ordre, comme avant (les leçons existantes gardent leurs clés)
+            self.legacy_index += 1
+            key = f"q{self.legacy_index}"
+        self._check_id(self.question_ids, key, at, "question")
+        return key
+
     def image_block(self, path: str, options: str, at: int) -> dict:
         self.result.images.append(path)
         if self.known_assets is not None and path not in self.known_assets:
@@ -573,6 +790,52 @@ class _Parser:
 def parse_lesson(src: str, known_assets: set[str] | None = None, includes: dict[str, str] | None = None) -> Parsed:
     """includes : contenu des fichiers .tex de la leçon (pour \\input) ; None = ne pas les résoudre."""
     return _Parser(src, known_assets, includes).parse()
+
+
+def stamp_ids(src: str) -> tuple[str, int]:
+    """Ajoute dans le source les identifiants manquants : id=exN aux exercices, id=a, b… aux sous-questions.
+    Écrits une fois, ils ne changent plus quand on insère ou déplace des questions. Renvoie (source, nombre ajouté)."""
+    # Commentaires masqués à longueur égale : les positions restent celles du source.
+    masked = "\n".join(re.sub(r"(?<!\\)%.*$", lambda m: " " * len(m.group(0)), line) for line in src.split("\n"))
+    begin = lambda name: re.compile(r"\\begin\s*\{" + name + r"\}")  # noqa: E731
+
+    def option_id(end: int) -> tuple[str | None, int | None]:
+        """(id existant, position où insérer) pour l'environnement dont \\begin{…} se termine en end."""
+        j = end
+        while j < len(masked) and masked[j] in " \t":
+            j += 1
+        if j < len(masked) and masked[j] == "[":
+            g = read_group(masked, j, "[", "]")
+            ident = parse_keyvals(g[0]).get("id") if g else None
+            return (str(ident) if ident else None), j + 1
+        return None, None
+
+    edits: list[tuple[int, str]] = []
+    exercises = [(m, find_env_end(masked, "exercice", m.end())) for m in begin("exercice").finditer(masked)]
+    used_ex = {option_id(m.end())[0] for m, _ in exercises} - {None}
+    for n, (m, found) in enumerate(exercises, start=1):
+        ident, at = option_id(m.end())
+        if ident is None:
+            k = n
+            while f"ex{k}" in used_ex:
+                k += 1
+            used_ex.add(f"ex{k}")
+            edits.append((at, f"id=ex{k}, ") if at is not None else (m.end(), f"[id=ex{k}]"))
+        end = found[0] if found else len(masked)
+        questions = [q for q in begin("question").finditer(masked, m.end(), end)]
+        used_q = {option_id(q.end())[0] for q in questions} - {None}
+        for pos, q in enumerate(questions, start=1):
+            qid, qat = option_id(q.end())
+            if qid is None:
+                k = pos
+                while (chr(96 + k) if k <= 26 else str(k)) in used_q:
+                    k += 1
+                letter = chr(96 + k) if k <= 26 else str(k)
+                used_q.add(letter)
+                edits.append((qat, f"id={letter}, ") if qat is not None else (q.end(), f"[id={letter}]"))
+    for pos, text in sorted(edits, reverse=True):
+        src = src[:pos] + text + src[pos:]
+    return src, len(edits)
 
 
 def search_text(parsed: Parsed) -> str:
@@ -728,7 +991,9 @@ def public_blocks(blocks: list, reveal_answers: bool) -> list:
             if "choices" in b:
                 q["choices"] = [{"text": c["text"]} for c in b["choices"]]
             out.append(q)
-        elif b.get("items"):  # bloc illustré : une correction pourrait s'y trouver
+        elif b["type"] == "sousquestion":  # réponse attendue et critères : sur le serveur seulement
+            out.append({**{k: v for k, v in b.items() if k not in ("answer", "criteria")}, "items": public_blocks(b["items"], reveal_answers)})
+        elif b.get("items"):  # bloc illustré, exercice : questions et corrections peuvent s'y trouver
             out.append({**b, "items": public_blocks(b["items"], reveal_answers)})
         else:
             out.append(b)

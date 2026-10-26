@@ -168,8 +168,10 @@ class Exercise(Base):
     hint_drafts: Mapped[list | None] = mapped_column(JSON, nullable=True)
     hints_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     difficulty: Mapped[int] = mapped_column(Integer, default=1)  # 1 à 3
-    # QCM issu d'une leçon LaTeX : position dans la leçon (q1, q2…). Retiré d'une version = archivé, jamais supprimé.
-    latex_key: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Question issue d'une leçon LaTeX : son identifiant stable (ex1.a dans un exercice, q1, q2… pour une question libre).
+    # Retirée d'une version = archivée, jamais supprimée (les réponses des élèves y restent rattachées).
+    latex_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    group_uid: Mapped[str | None] = mapped_column(String(64), nullable=True)  # exercice (environnement « exercice », option id) qui la contient
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
 
 

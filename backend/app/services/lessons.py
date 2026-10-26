@@ -160,10 +160,11 @@ def sync_exercises(db: Session, lesson: Lesson, version: LessonVersion) -> None:
     for e in db.scalars(select(Exercise).where(Exercise.lesson_id == lesson.id, Exercise.latex_key.is_(None))):
         e.archived = True  # anciennes questions remplacées par celles du source LaTeX
     seen = set()
-    for b in version.blocks:
+    for _, b in iter_blocks(version.blocks):  # questions libres et questions des exercices
         fields = question_fields(b)
         if fields is None:
             continue
+        fields["group_uid"] = b.get("exercise")
         seen.add(b["key"])
         ex = existing.get(b["key"])
         changed = ex is not None and any(getattr(ex, k) != fields[k] for k in ("question", "kind", "choices", "correct_index", "answer"))
@@ -212,8 +213,8 @@ def shared_correction(db: Session, exercise: Exercise) -> int | None:
     if lesson is None or not lesson.current_version_id or not exercise.latex_key:
         return None
     version = db.get(LessonVersion, lesson.current_version_id)
-    for b in version.blocks:
-        if b.get("key") == exercise.latex_key:
+    for _, b in iter_blocks(version.blocks):
+        if b.get("key") == exercise.latex_key and b["type"] in ("qcm", "vraifaux", "numerique", "courte"):
             return b.get("shared_correction")
     return None
 

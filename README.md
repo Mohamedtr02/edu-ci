@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         156 tests (pytest)
+  tests/         164 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -147,6 +147,15 @@ possible, mais l'aperçu prévient qu'il sera téléchargé pendant la compilati
 gratuit).
 
 ### Questions corrigées automatiquement et indices
+
+**Exercices et sous-questions.** Un exercice s'écrit `\begin{exercice}[id=ex1, titre={…}, niveau=fixation]`, ses
+sous-questions `\begin{question}[id=a]` (ou `[id=b, type=demonstration]`) avec la réponse attendue `\reponse{…}`, des
+critères `\critere{…}` et, si le format s'y prête, un QCM. Les identifiants donnent à chaque question une clé stable
+(`ex1.a`) : on peut insérer ou déplacer des questions sans perdre les réponses des élèves ; le bouton « Numéroter » de
+l'éditeur ajoute ceux qui manquent. L'onglet *Exercices* montre la couverture (✅ QCM, 📝 démonstration en
+auto-évaluation, 🔴 aucun QCM) ; l'aperçu signale, sans IA, une bonne réponse de QCM qui ne correspond pas à
+`\reponse`, une sous-question sans réponse ni correction, un identifiant en double (erreur : la version ne peut pas
+être créée). `\reponse` et `\critere` ne sont jamais envoyés aux élèves ni imprimés dans leur PDF.
 
 **Corrections détaillées.** Une `\correction{…}` peut se placer dans la question, ou **après** les questions d'un
 exercice : elle corrige alors toutes les questions écrites depuis le dernier titre (`\subsection`…). Elle reste sur

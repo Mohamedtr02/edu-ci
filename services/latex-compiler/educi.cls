@@ -59,7 +59,8 @@
 \newcommand{\indice}[1]{}
 \newcommand{\correction}[1]{}
 % Options entre crochets (difficulte=2, partiel, unite=cm) : lues par la plateforme, ignorées dans le PDF.
-\newcommand{\educiquestion}[1]{\stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1}
+\newif\ifeduci@insq  % dans une sous-question : le QCM est présenté comme tel, sans nouveau numéro
+\newcommand{\educiquestion}[1]{\ifeduci@insq\par\smallskip\noindent\textit{QCM :} #1\else\stepcounter{educiq}\par\medskip\noindent\textbf{Question \arabic{educiq}.} #1\fi}
 \newenvironment{qcm}[2][]{%
   \educiquestion{#2}
   \begin{enumerate}[label=\Alph*.,itemsep=1pt]}{\end{enumerate}}
@@ -72,3 +73,22 @@
 \newcommand{\numerique}[4][]{% énoncé, réponse, tolérance
   \educiquestion{#2}\par\noindent Réponse : \rule{3cm}{0.4pt}\par}
 \def\endnumerique{}  % (\newcommand refuse les noms commençant par \end)
+
+% --- Exercices et sous-questions ---
+% \begin{exercice}[id=ex1, titre={Mesure principale}, niveau=fixation] énoncé… \end{exercice}
+% \begin{question}[id=a, type=demonstration] texte, \reponse{…}, \critere{…}, QCM éventuel \end{question}
+% Les identifiants (id) restent stables quand on insère ou déplace des questions : la plateforme y rattache les
+% réponses des élèves. \reponse et \critere restent sur la plateforme (absents du PDF de l'élève).
+\newcounter{educiexo}
+\newcounter{educisq}[educiexo]
+\pgfkeys{/educi/.cd, id/.initial={}, titre/.initial={}, niveau/.initial={}, type/.initial={}, bareme/.initial={}, .unknown/.code={}}
+\newenvironment{exercice}[1][]{%
+  \pgfkeys{/educi/.cd, titre={}, #1}\pgfkeysgetvalue{/educi/titre}{\educi@titre}%
+  \stepcounter{educiexo}\par\bigskip\noindent
+  {\large\bfseries\color{educivert}Exercice \arabic{educiexo}\ifx\educi@titre\@empty\else\ -- \educi@titre\fi}\par\smallskip}%
+  {\par}
+\newenvironment{question}[1][]{%
+  \stepcounter{educisq}\educi@insqtrue\par\smallskip\noindent\textbf{\alph{educisq})}\ }%
+  {\par}
+\newcommand{\reponse}[1]{}
+\newcommand{\critere}[1]{}

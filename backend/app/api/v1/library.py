@@ -31,7 +31,7 @@ from app.services.figure_preview import request_figures, run_figures
 from app.services.latex_build import build_out, compiler_enabled, figure_preamble, request_build, run_build
 from app.services.lesson_deletion import blocked_message, chapter_usage, delete_chapter, delete_lesson, lesson_usage
 from app.services.lesson_files import copy_asset, is_text, read_project, store_asset, text_includes
-from app.services.latex_lesson import correction_figures, iter_blocks, parse_lesson, public_blocks, source_hash, template
+from app.services.latex_lesson import correction_figures, iter_blocks, parse_lesson, public_blocks, source_hash, stamp_ids, template
 from app.services.lessons import (
     active_assets,
     can_edit,
@@ -249,7 +249,18 @@ def preview(data: PreviewIn, user: User = Depends(staff), db: Session = Depends(
     for _, b in iter_blocks(parsed.blocks, include_corrections=True):  # aperçu : équipe pédagogique seulement
         if b["type"] == "image":
             b["asset_id"] = assets.get(b["path"])
-    return {"meta": parsed.meta, "blocks": parsed.blocks, "warnings": parsed.warnings}
+    return {"meta": parsed.meta, "blocks": parsed.blocks, "warnings": parsed.warnings, "exercises": parsed.exercises}
+
+
+class StampIn(BaseModel):
+    source: str = Field(max_length=500_000)
+
+
+@router.post("/latex/stamp-ids")
+def stamp_ids_route(data: StampIn, user: User = Depends(staff)):
+    """Ajoute dans le source les identifiants manquants des exercices et sous-questions (bouton « Numéroter »)."""
+    source, added = stamp_ids(data.source)
+    return {"source": source, "added": added}
 
 
 @router.post("/latex/figures")
