@@ -19,7 +19,7 @@ from app.core.time import utcnow
 from app.db.session import SessionLocal
 from app.models import LatexBuild, LessonAsset
 from app.services import blob_storage
-from app.services.latex_lesson import parse_lesson, source_hash
+from app.services.latex_lesson import parse_lesson, shuffle_qcm_source, source_hash
 from app.services.lesson_files import text_includes
 
 log = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ def run_build(build_id: int, src: str, assets: dict[str, int]) -> None:
         rows = db.scalars(select(LessonAsset).where(LessonAsset.id.in_(list(assets.values()) or [0]))).all()
         files = [{"path": a.path, "data_b64": base64.b64encode(blob_storage.load(a) or b"").decode()} for a in rows]
         payload = {
-            "main": src,
+            "main": shuffle_qcm_source(src, text_includes(db, build.lesson_id, assets) if build.lesson_id else {}),
             "files": files,
             "figures": parse_lesson(src, includes=text_includes(db, build.lesson_id, assets) if build.lesson_id else {}).figure_sources,
             "figure_preamble": figure_preamble(src),

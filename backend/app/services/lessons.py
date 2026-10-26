@@ -6,6 +6,9 @@ Règles :
 - une version est figée : modifier le brouillon n'affecte ni les versions validées ni les publications ;
 - les QCM de la version courante deviennent des exercices (correction automatique, examens blancs, tuteur).
 """
+import json
+from types import SimpleNamespace
+
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -154,6 +157,16 @@ def question_fields(b: dict) -> dict | None:
     return None
 
 
+def _answer_key(e) -> tuple:
+    """Contenu d'une question indépendamment de l'ordre des choix (mélangés) : mêmes choix, mêmes bonnes réponses."""
+    choices = list(e.choices or [])
+    if e.kind in ("qcm", "qcm_multi"):
+        good = [choices[e.correct_index]] if e.correct_index is not None and e.correct_index < len(choices) else \
+            [choices[i] for i in (e.answer or {}).get("correct", []) if i < len(choices)]
+        return (tuple(sorted(map(str, choices))), tuple(sorted(map(str, good))), (e.answer or {}).get("scoring"))
+    return (tuple(map(str, choices)), e.correct_index, json.dumps(e.answer, sort_keys=True))
+
+
 def sync_exercises(db: Session, lesson: Lesson, version: LessonVersion) -> None:
     """Questions de la version courante -> exercices. Les exercices retirés sont archivés (l'historique reste).
 
@@ -171,7 +184,7 @@ def sync_exercises(db: Session, lesson: Lesson, version: LessonVersion) -> None:
         fields["group_uid"] = b.get("exercise")
         seen.add(b["key"])
         ex = existing.get(b["key"])
-        changed = ex is not None and any(getattr(ex, k) != fields[k] for k in ("question", "kind", "choices", "correct_index", "answer"))
+        changed = ex is not None and (any(getattr(ex, k) != fields[k] for k in ("question", "kind")) or _answer_key(ex) != _answer_key(SimpleNamespace(**fields)))
         if b.get("hints"):
             fields.update(hints=b["hints"][:3], hints_status="latex", hint_drafts=None)
         elif ex is not None and ex.hints_status == "latex":

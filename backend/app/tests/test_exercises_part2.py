@@ -115,6 +115,37 @@ def test_guided_self_assessment(seeded, make_admin, make_user, db):
     assert make_user("teacher").post(f"{path}/reveal").status_code == 403
 
 
+QCMS = HEAD + "\n".join(
+    rf"\begin{{qcm}}{{Question {i}}}\bonne{{juste {i}}}\mauvaise{{faux {i}a}}\mauvaise{{faux {i}b}}\mauvaise{{faux {i}c}}\end{{qcm}}" for i in range(1, 13)
+) + "\n\\begin{qcm}[fixe]{Ordre gardé}\\bonne{1}\\mauvaise{2}\\mauvaise{3}\\end{qcm}\n\\end{document}\n"
+
+
+def test_qcm_choices_are_shuffled_so_the_answer_is_not_always_a():
+    from app.services.latex_lesson import shuffle_qcm_source, shuffle_stored_blocks
+
+    parsed = parse_lesson(QCMS)
+    qcms = parsed.questions
+    positions = [next(k for k, c in enumerate(q["choices"]) if c["correct"]) for q in qcms[:12]]
+    assert len(set(positions)) >= 3  # la bonne réponse change de place d'une question à l'autre
+    assert parse_lesson(QCMS).questions[0]["choices"] == qcms[0]["choices"]  # toujours le même ordre
+    assert [c["text"] for c in qcms[12]["choices"]] == ["1", "2", "3"]  # option fixe
+    # l'élève ne reçoit ni l'ordre du source ni la bonne réponse
+    student = json.dumps(public_blocks(parsed.blocks, reveal_answers=False))
+    assert '"order"' not in student and '"correct"' not in student
+    # PDF : mêmes lettres que sur la plateforme
+    pdf_src = shuffle_qcm_source(QCMS)
+    first = pdf_src.index(r"\begin{qcm}{Question 1}")
+    shown = [c["text"] for c in qcms[0]["choices"]]
+    order_in_pdf = sorted(shown, key=lambda t: pdf_src.index("{" + t + "}", first))
+    assert order_in_pdf == shown and r"\begin{qcm}[fixe]{Ordre gardé}\bonne{1}\mauvaise{2}" in pdf_src
+    # anciennes versions enregistrées : même mélange, une seule fois
+    old = parse_lesson(QCMS.replace(r"\begin{qcm}{", r"\begin{qcm}[fixe]{")).blocks
+    for b in old:
+        if b["type"] == "qcm" and b["statement"].startswith("Question"):
+            b.pop("fixed")
+    assert shuffle_stored_blocks(old) and old[0]["choices"] == qcms[0]["choices"] and not shuffle_stored_blocks(old)
+
+
 def test_teacher_sees_self_assessments_by_criterion_and_by_student(seeded, make_admin, make_user):
     admin = make_admin()
     lid = publish(admin)

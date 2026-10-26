@@ -54,15 +54,34 @@ PRELOADED_PACKAGES = CLASS_PACKAGES | {
 FIGURE_IN_BLOC_RE = re.compile(r"\\begin\s*\{tikzpicture\}|\\includegraphics|\\correction\b")
 
 
-def shuffled_order(key: str, n: int) -> list[int]:
-    """Ordre de présentation des étapes : mélangé, mais toujours le même pour une question (déterministe)."""
+def shuffled_order(key: str, n: int, salt: str = "etapes") -> list[int]:
+    """Ordre de présentation mélangé, mais toujours le même pour une question (déterministe) : étapes d'une
+    démonstration (jamais déjà dans le bon ordre) ou choix d'un QCM (salt="qcm")."""
     import random
 
     order = list(range(n))
-    random.Random(int(hashlib.sha256(f"etapes:{key}".encode()).hexdigest()[:12], 16)).shuffle(order)
-    if n > 1 and order == list(range(n)):
+    random.Random(int(hashlib.sha256(f"{salt}:{key}".encode()).hexdigest()[:12], 16)).shuffle(order)
+    if salt == "etapes" and n > 1 and order == list(range(n)):
         order = order[1:] + order[:1]  # jamais déjà dans le bon ordre
     return order
+
+
+def shuffle_qcm_block(b: dict) -> bool:
+    """Mélange une fois les choix d'un QCM (la bonne réponse n'est plus toujours en A), sauf option « fixe ».
+    b["order"][k] = position dans le source du choix affiché en k-ième. Renvoie True si le bloc a changé."""
+    if b["type"] != "qcm" or "order" in b or b.get("fixed") or len(b.get("choices", [])) < 2:
+        return False
+    order = shuffled_order(b["key"], len(b["choices"]), salt="qcm")
+    b["choices"], b["order"] = [b["choices"][i] for i in order], order
+    return True
+
+
+def shuffle_stored_blocks(blocks: list) -> bool:
+    """Versions enregistrées avant le mélange des QCM : même ordre que celui que donne le lecteur aujourd'hui."""
+    changed = False
+    for _, b in iter_blocks(blocks, include_corrections=True):
+        changed = shuffle_qcm_block(b) or changed
+    return changed
 
 
 HIDDEN_CMD_RE = re.compile(r"\\(reponse|critere)\s*(?=\{)")
@@ -204,6 +223,7 @@ class Parsed:
     figure_sources: list = field(default_factory=list)  # sources TikZ, dans l'ordre
     includes: list = field(default_factory=list)  # fichiers inclus (\input) effectivement utilisés
     exercises: list = field(default_factory=list)  # exercices et sous-questions : couverture par les QCM (éditeur)
+    main_qcm_orders: list = field(default_factory=list)  # ordre affiché des choix de chaque QCM du fichier principal
 
     @property
     def questions(self) -> list:
@@ -754,7 +774,10 @@ class _Parser:
                 self.warn(at, "Un QCM doit proposer au moins deux réponses (\\bonne{…} et \\mauvaise{…}).", "error")
             elif n_correct == 0:
                 self.warn(at, "QCM sans bonne réponse : ajoute \\bonne{…}.", "error")
-            b.update(choices=choices, multi=n_correct > 1, scoring="partiel" if "partiel" in options else "tout_ou_rien")
+            b.update(choices=choices, multi=n_correct > 1, scoring="partiel" if "partiel" in options else "tout_ou_rien", fixed=bool(options.get("fixe")))
+            shuffle_qcm_block(b)
+            if self._origin(at)[0] == "":  # QCM du fichier principal : même ordre dans le PDF (voir shuffle_qcm_source)
+                self.result.main_qcm_orders.append(b.get("order"))
         elif name == "vraifaux":
             value = normalize_word(args[1])
             if value not in ("vrai", "faux"):
@@ -810,6 +833,34 @@ class _Parser:
 def parse_lesson(src: str, known_assets: set[str] | None = None, includes: dict[str, str] | None = None) -> Parsed:
     """includes : contenu des fichiers .tex de la leçon (pour \\input) ; None = ne pas les résoudre."""
     return _Parser(src, known_assets, includes).parse()
+
+
+def shuffle_qcm_source(src: str, includes: dict[str, str] | None = None) -> str:
+    """Source envoyé au compilateur : les choix de chaque QCM y sont dans l'ordre affiché sur la plateforme, pour que
+    les lettres du PDF correspondent à celles des élèves en ligne. Le source de l'auteur n'est pas modifié."""
+    orders = parse_lesson(src, includes=includes).main_qcm_orders
+    masked = "\n".join(re.sub(r"(?<!\\)%.*$", lambda m: " " * len(m.group(0)), line) for line in src.split("\n"))
+    envs = list(re.finditer(r"\\begin\s*\{qcm\}", masked))
+    if len(envs) != len(orders):  # structure inattendue : on ne touche à rien plutôt que de se tromper
+        return src
+    edits = []
+    for m, order in zip(envs, orders):
+        found = find_env_end(masked, "qcm", m.end())
+        if not order or not found:
+            continue
+        slots = []
+        for c in re.finditer(r"\\(bonne|mauvaise)\s*(?=\{)", masked[m.end():found[0]]):
+            start = m.end() + c.start()
+            g = read_group(masked, m.end() + c.end())
+            if g:
+                slots.append((start, g[1]))
+        if len(slots) != len(order):
+            continue
+        texts = [src[a:b] for a, b in slots]
+        edits.extend((a, b, texts[order[k]]) for k, (a, b) in enumerate(slots))
+    for a, b, text in sorted(edits, reverse=True):
+        src = src[:a] + text + src[b:]
+    return src
 
 
 def stamp_ids(src: str) -> tuple[str, int]:
@@ -1001,7 +1052,7 @@ def public_blocks(blocks: list, reveal_answers: bool) -> list:
     """Blocs envoyés au navigateur. Pour un élève : ni bonnes réponses, ni corrections, ni indices."""
     if reveal_answers:
         return blocks
-    hidden = {"correction", "hints", "answer", "tolerance", "accepted", "scoring", "steps", "display"}
+    hidden = {"correction", "hints", "answer", "tolerance", "accepted", "scoring", "steps", "display", "order", "fixed"}  # order : où était le choix dans le source (le \bonne est souvent écrit en premier)
     out = []
     for b in blocks:
         if b["type"] == "correction":  # contenu ajouté par le serveur seulement après la tentative

@@ -24,7 +24,7 @@ On isole le terme en $x$, puis on divise par $a$.
 \end{methode}
 \begin{tikzpicture}\draw (0,0) -- (1,1);\end{tikzpicture}
 \section{Exercices}
-\begin{qcm}{Résoudre $2x + 3 = 11$}
+\begin{qcm}[fixe]{Résoudre $2x + 3 = 11$}
   \bonne{$x = 4$} \mauvaise{$x = 7$} \mauvaise{$x = 8$}
   \indice{Commence par soustraire 3 aux deux membres.}
   \correction{$2x = 8$ donc $x = 4$.}

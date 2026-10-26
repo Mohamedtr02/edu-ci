@@ -10,11 +10,11 @@ SHEET = r"""\documentclass{educi}
 \matiere{Mathématiques}\niveau{3e}\chapitre{Calcul}
 \lecon{Fiche d'exercices}
 \begin{document}
-\begin{qcm}{Résoudre $2x + 3 = 11$}
+\begin{qcm}[fixe]{Résoudre $2x + 3 = 11$}
   \bonne{$x = 4$} \mauvaise{$x = 7$} \mauvaise{$x = 8$}
   \indice{Isole le terme en $x$.}
 \end{qcm}
-\begin{qcm}[partiel, difficulte=2]{Quels nombres sont pairs ?}
+\begin{qcm}[partiel, difficulte=2, fixe]{Quels nombres sont pairs ?}
   \bonne{2} \bonne{4} \mauvaise{3} \mauvaise{5}
 \end{qcm}
 \begin{vraifaux}{Tout carré est un rectangle.}{vrai}

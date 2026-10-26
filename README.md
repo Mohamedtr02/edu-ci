@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         169 tests (pytest)
+  tests/         170 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -156,6 +156,11 @@ l'éditeur ajoute ceux qui manquent. L'onglet *Exercices* montre la couverture (
 auto-évaluation, 🔴 aucun QCM) ; l'aperçu signale, sans IA, une bonne réponse de QCM qui ne correspond pas à
 `\reponse`, une sous-question sans réponse ni correction, un identifiant en double (erreur : la version ne peut pas
 être créée). `\reponse` et `\critere` ne sont jamais envoyés aux élèves ni imprimés dans leur PDF.
+
+**Choix des QCM mélangés.** La plateforme présente les choix d'un QCM dans un ordre mélangé, le même pour tous
+les élèves et à chaque visite (la bonne réponse n'est donc pas toujours en A même si `\bonne` est écrit en premier),
+y compris dans le PDF de la leçon. `\begin{qcm}[fixe]{…}` garde l'ordre écrit (« Aucune de ces réponses » en
+dernier, valeurs croissantes…).
 
 **Démonstrations.** Deux formats, sans IA :
 - *démonstration à étapes* : `\begin{etapes}{Consigne} \etape{…} \etape{…} \end{etapes}`, étapes écrites dans le bon
