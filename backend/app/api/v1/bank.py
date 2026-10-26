@@ -21,6 +21,8 @@ staff = require_roles("teacher", "admin")
 def _exercise_out(e: Exercise, lesson: Lesson, course: Course, subject_name: str, user: User) -> dict:
     return {
         "id": e.id,
+        "uid": e.latex_key,
+        "group_uid": e.group_uid,  # exercice qui la contient : pour choisir l'exercice entier
         "kind": e.kind,
         "kind_label": KIND_LABELS.get(e.kind, e.kind),
         "question": e.question,

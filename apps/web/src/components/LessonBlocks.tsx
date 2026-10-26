@@ -19,14 +19,17 @@ export type Block =
   | { type: "correction"; index: number; questions: string[]; locked?: boolean; items?: Block[]; content?: string; line: number }
   | { type: "exercice"; uid: string; number: number; title: string | null; level: string | null; auto_id?: boolean; items: Block[]; line: number }
   /** Sous-question : réponse attendue et critères présents seulement pour l'équipe pédagogique. */
-  | { type: "sousquestion"; uid: string; label: string; format: "qcm" | "autoeval"; bareme?: string | null; items: Block[]; answer?: string | null; criteria?: string[]; qcm_keys: string[]; line: number };
+  | { type: "sousquestion"; uid: string; label: string; format: "qcm" | "autoeval"; bareme?: string | null; items: Block[]; answer?: string | null; criteria?: string[]; qcm_keys: string[]; self_check?: SelfCheckState; line: number };
+
+type SelfCheckState = { revealed: boolean; total: number; answer?: string | null; criteria?: string[]; checked?: number[] | null; submitted?: boolean };
 
 type QuestionBase = { key: string; index: number; statement: string; difficulty?: number; hints?: string[]; correction?: string | null; shared_correction?: number; exercise_id?: number | null; exercise?: string | null; subquestion?: string | null; line: number };
 export type Question =
   | (QuestionBase & { type: "qcm"; choices: { text: string; correct?: boolean }[]; multi?: boolean; scoring?: string })
   | (QuestionBase & { type: "vraifaux"; answer?: string })
   | (QuestionBase & { type: "numerique"; answer?: string; tolerance?: string; unit?: string })
-  | (QuestionBase & { type: "courte"; accepted?: string[] });
+  | (QuestionBase & { type: "courte"; accepted?: string[] })
+  | (QuestionBase & { type: "etapes"; choices: { text: string }[]; steps?: string[] });
 
 interface Props {
   blocks: Block[];
@@ -45,7 +48,7 @@ interface Props {
 
 export type PreviewFigure = { key: string | null; status: "pending" | "ready" | "error" | "disabled"; error: string | null; waiting?: number };
 
-type Result = { is_correct: boolean; score: number; explanation: string; correction_unlocked?: number | null; correct_index?: number; correct_indexes?: number[]; value?: string; unit?: string; accepted?: string[] };
+type Result = { is_correct: boolean; score: number; explanation: string; correction_unlocked?: number | null; correct_index?: number; correct_indexes?: number[]; correct_order?: number[]; value?: string; unit?: string; accepted?: string[] };
 
 function waitLabel(seconds?: number): string {
   if (!seconds || seconds < 5) return "";
@@ -57,6 +60,7 @@ function waitLabel(seconds?: number): string {
 function staffAnswer(b: Question): string | null {
   if (b.type === "qcm") return null; // affichée en vert dans les choix
   if (b.type === "vraifaux") return b.answer ? `Réponse : ${b.answer}` : null;
+  if (b.type === "etapes") return b.steps ? `Bon ordre : ${b.steps.map((st, k) => `${k + 1}. ${st}`).join("  ")}` : null;
   if (b.type === "numerique") return b.answer !== undefined ? `Réponse attendue : ${b.answer}${b.unit ? ` ${b.unit}` : ""} (tolérance ${b.tolerance})` : null;
   return b.accepted ? `Réponses acceptées : ${b.accepted.join(" ; ")}` : null;
 }
@@ -68,7 +72,7 @@ function QuestionBlock({ b, interactive, lessonId, onCorrectionUnlocked }: { b: 
   const [hints, setHints] = useState<{ list: string[]; available: number } | null>(null);
   const [help, setHelp] = useState(false);
   const { run, busy, error } = useAction();
-  const choices = b.type === "qcm" ? b.choices.map((c) => c.text) : [];
+  const choices = b.type === "qcm" || b.type === "etapes" ? b.choices.map((c) => c.text) : [];
   const staff = b.type === "qcm" ? b.choices.some((c) => c.correct !== undefined) : staffAnswer(b) !== null || b.hints !== undefined;
   const staffCorrect = b.type === "qcm" && staff ? { indexes: b.choices.flatMap((c, i) => (c.correct ? [i] : [])) } : undefined;
   const canAnswer = interactive && !!b.exercise_id && !result;
@@ -84,7 +88,7 @@ function QuestionBlock({ b, interactive, lessonId, onCorrectionUnlocked }: { b: 
       const r = await api<{ hints: string[]; available: number }>(`/exercises/${b.exercise_id}/hints`, { query: { level } });
       setHints({ list: r.hints, available: r.available });
     });
-  const correctFor = result ? { index: result.correct_index ?? null, indexes: result.correct_indexes } : staffCorrect;
+  const correctFor = result ? { index: result.correct_index ?? null, indexes: result.correct_indexes, order: result.correct_order } : staffCorrect;
 
   return (
     <section className="card stack tight lx-qcm">
@@ -106,7 +110,7 @@ function QuestionBlock({ b, interactive, lessonId, onCorrectionUnlocked }: { b: 
           if (kind === "qcm" || kind === "vrai_faux") submit(v); // un clic suffit
         }}
       />
-      {canAnswer && (kind === "qcm_multi" || kind === "numerique" || kind === "courte") && (
+      {canAnswer && (kind === "qcm_multi" || kind === "numerique" || kind === "courte" || kind === "ordre") && (
         <div><button className="btn primary sm" disabled={busy || !isAnswered(kind, value)} onClick={() => value !== undefined && submit(value)}>Valider</button></div>
       )}
       <ErrorBox message={error} />
@@ -144,6 +148,46 @@ function QuestionBlock({ b, interactive, lessonId, onCorrectionUnlocked }: { b: 
   );
 }
 
+/** Auto-évaluation guidée d'une démonstration : l'élève rédige sur son cahier, révèle la réponse attendue et les
+ * critères, puis coche ceux qu'il a atteints. Enregistré pour le suivi ; ce n'est pas une note. */
+function SelfCheck({ lessonId, uid, initial }: { lessonId: number; uid: string; initial: SelfCheckState }) {
+  const [state, setState] = useState<SelfCheckState>(initial);
+  const [checked, setChecked] = useState<number[]>(initial.checked ?? []);
+  const { run, busy, error } = useAction();
+  const path = `/lessons/${lessonId}/self-check/${encodeURIComponent(uid)}`;
+  if (!state.revealed)
+    return (
+      <div className="stack tight">
+        <span className="small muted">Rédige ta démonstration sur ton cahier, puis compare-la avec la réponse attendue.</span>
+        <ErrorBox message={error} />
+        <div><button className="btn sm" disabled={busy} onClick={() => run(async () => setState(await api<SelfCheckState>(`${path}/reveal`, { method: "POST" })))}>J&apos;ai rédigé : voir la réponse attendue</button></div>
+      </div>
+    );
+  const criteria = state.criteria ?? [];
+  return (
+    <div className="card flat stack tight lx-selfcheck">
+      {state.answer && <div><strong className="small">Réponse attendue :</strong> <LatexText text={state.answer} /></div>}
+      {criteria.length > 0 && (
+        <>
+          <strong className="small">Coche ce que ta rédaction contient :</strong>
+          {criteria.map((c, k) => (
+            <label key={k} className="row small" style={{ gap: 6, alignItems: "flex-start", flexWrap: "nowrap" }}>
+              <input type="checkbox" checked={checked.includes(k)} onChange={(e) => setChecked(e.target.checked ? [...checked, k] : checked.filter((x) => x !== k))} />
+              <span><LatexText text={c} /></span>
+            </label>
+          ))}
+          <ErrorBox message={error} />
+          <div className="row">
+            <button className="btn sm primary" disabled={busy} onClick={() => run(async () => setState(await api<SelfCheckState>(path, { method: "PUT", body: { checked } })))}>Enregistrer mon auto-évaluation</button>
+            {state.submitted && <span className="small muted">Enregistré : {state.checked?.length ?? 0}/{state.total} critère(s) atteint(s).</span>}
+          </div>
+        </>
+      )}
+      <span className="small muted">Compare aussi avec la correction détaillée de l&apos;exercice. Cette auto-évaluation aide ton suivi, elle ne compte pas comme une note.</span>
+    </div>
+  );
+}
+
 export default function LessonBlocks({ blocks, macros = {}, build, interactive, lessonId, onLineClick, previewFigures, onCorrectionUnlocked }: Props) {
   const clickable = (line: number) => (onLineClick ? { onClick: () => onLineClick(line), style: { cursor: "pointer" }, title: `Ligne ${line} du source` } : {});
   return (
@@ -168,6 +212,7 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
             case "vraifaux":
             case "numerique":
             case "courte":
+            case "etapes":
               return <QuestionBlock key={n} b={b} interactive={interactive} lessonId={lessonId} onCorrectionUnlocked={onCorrectionUnlocked} />;
             case "exercice":
               return (
@@ -187,9 +232,9 @@ export default function LessonBlocks({ blocks, macros = {}, build, interactive, 
                     {b.format === "autoeval" && <span className="badge warn">À rédiger</span>}
                   </div>
                   <div className="lx-bloc-items">{b.items.map(render)}</div>
-                  {b.format === "autoeval" && b.answer === undefined && (
-                    <div className="small muted">Rédige ta réponse sur ton cahier, puis compare-la avec la correction de l&apos;exercice.</div>
-                  )}
+                  {b.format === "autoeval" && b.answer === undefined && (b.self_check && interactive && lessonId
+                    ? <SelfCheck lessonId={lessonId} uid={b.uid} initial={b.self_check} />
+                    : <div className="small muted">Rédige ta réponse sur ton cahier, puis compare-la avec la correction de l&apos;exercice.</div>)}
                   {b.answer !== undefined && (b.answer || (b.criteria?.length ?? 0) > 0) && (  // équipe pédagogique
                     <div className="small muted">
                       {b.answer && <div>Réponse attendue : <LatexText text={b.answer} /></div>}

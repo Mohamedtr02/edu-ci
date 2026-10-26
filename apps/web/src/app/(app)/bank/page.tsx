@@ -10,7 +10,7 @@ import { useAction, useApi } from "@/lib/hooks";
 import type { Level, SchoolClass, Subject } from "@/lib/types";
 
 interface BankItem {
-  id: number; kind: string; kind_label: string; question: string; choices: string[]; unit: string; difficulty: number;
+  id: number; uid: string | null; group_uid: string | null; kind: string; kind_label: string; question: string; choices: string[]; unit: string; difficulty: number;
   explanation: string; solution: Record<string, any>; hints: string[]; hints_status: string;
   hint_drafts: { text: string; flag: string | null }[] | null; hints_model: string | null;
   lesson: { id: number; title: string; library: boolean }; chapter: { id: number; title: string };
@@ -28,6 +28,7 @@ const KINDS = [["qcm", "QCM"], ["qcm_multi", "QCM à plusieurs réponses"], ["vr
 
 function answerText(e: BankItem): string {
   const s = e.solution;
+  if (e.kind === "ordre") return e.choices.join(" → "); // étapes rangées dans le bon ordre (vue enseignant)
   if (s.correct_indexes) return s.correct_indexes.map((i: number) => e.choices[i]).join(" ; ") + (s.scoring === "partiel" ? " (notation partielle)" : "");
   if (s.value !== undefined) return `${s.value}${s.unit ? ` ${s.unit}` : ""}${Number(s.tolerance) ? ` (± ${s.tolerance})` : ""}`;
   if (s.accepted) return s.accepted.join(" ; ");
@@ -105,7 +106,15 @@ export default function BankPage() {
           {items.map((e) => (
             <article key={e.id} className="card stack tight">
               <div className="row between">
-                <label className="checkbox"><input type="checkbox" checked={selected.includes(e.id)} onChange={() => toggle(e.id)} /> <Badge>{e.kind_label}</Badge> <span className="small muted">{"★".repeat(e.difficulty)}</span></label>
+                <span className="row" style={{ gap: 6 }}>
+                  <label className="checkbox"><input type="checkbox" checked={selected.includes(e.id)} onChange={() => toggle(e.id)} /> <Badge>{e.kind_label}</Badge> <span className="small muted">{"★".repeat(e.difficulty)}</span></label>
+                  {e.group_uid && (
+                    <button type="button" className="btn sm ghost" title="Sélectionne toutes les questions de cet exercice (énoncé commun et figures repris dans l'évaluation)"
+                      onClick={() => setSelected((s) => [...new Set([...s, ...items.filter((x) => x.lesson.id === e.lesson.id && x.group_uid === e.group_uid).map((x) => x.id)])])}>
+                      Tout l&apos;exercice <code className="small">{e.group_uid}</code>
+                    </button>
+                  )}
+                </span>
                 <span className="small muted">{e.subject_name} · {e.level_label} · {e.chapter.title} › <Link href={`/lessons/${e.lesson.id}`}>{e.lesson.title}</Link>{!e.lesson.library && " (ma leçon)"}</span>
               </div>
               <div><LatexText text={e.question} /></div>

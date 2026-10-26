@@ -11,6 +11,7 @@ from app.models.content import (
     Lesson,
     LessonAsset,
     LessonVersion,
+    SelfAssessment,
     Publication,
     Subject,
 )
@@ -22,7 +23,7 @@ from app.models.user import ParentStudentLink, User
 
 __all__ = [
     "AIConversation", "AIMessage", "AIResponseCache", "AIUsage", "Assignment", "AssignmentChange", "AssignmentPreparation",
-    "Attempt", "Course", "Exercise", "FigureRender", "HintUse", "LatexBuild", "Lesson", "LessonAsset", "LessonVersion", "Publication", "Subject", "MockExam", "MockExamAttempt",
+    "Attempt", "Course", "Exercise", "FigureRender", "HintUse", "LatexBuild", "Lesson", "LessonAsset", "LessonVersion", "Publication", "SelfAssessment", "Subject", "MockExam", "MockExamAttempt",
     "MockExamQuestion", "OfficialExamDate", "Notification", "PlanningConstraint", "StudySession",
     "WeeklyGoal", "ClassMembership", "ClassTeacher", "SchoolClass", "AppSetting", "Document", "DocumentChunk", "ParentStudentLink", "User",
 ]

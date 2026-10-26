@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { Fragment } from "react";
+import { ExerciseHeader, SubquestionText, startsExercise } from "@/components/ExerciseContext";
 import LatexText from "@/components/LatexText";
 import QuestionInput, { type Kind } from "@/components/QuestionInput";
 import { Badge, ErrorBox, Loading, PageHead, Progress } from "@/components/ui";
@@ -34,12 +36,15 @@ export default function AttemptReview() {
       )}
       <div className="stack mt">
         {data.questions.map((q: any, n: number) => (
-          <section className="card stack tight" key={q.exercise_id}>
+          <Fragment key={q.exercise_id}>
+          {startsExercise(data.questions, n) && <ExerciseHeader ctx={q.context} />}
+          <section className="card stack tight">
             <div className="row between">
               <strong>Question {n + 1}</strong>
               {!data.corrections_visible ? <span className="small muted">{q.points} pt</span>
                 : q.is_correct ? <Badge kind="ok">Juste</Badge> : q.score > 0 ? <Badge kind="warn">Partiel ({Math.round(q.score * 100)} %)</Badge> : <Badge kind="bad">{q.response === null || q.response === undefined ? "Sans réponse" : "Faux"}</Badge>}
             </div>
+            {q.context && <SubquestionText ctx={q.context} />}
             <div><LatexText text={q.question} /></div>
             <QuestionInput
               kind={(q.kind ?? "qcm") as Kind}
@@ -48,7 +53,7 @@ export default function AttemptReview() {
               value={q.response ?? undefined}
               label={`Ta réponse à la question ${n + 1}`}
               disabled
-              correct={!data.corrections_visible || q.kind === "numerique" || q.kind === "courte" ? undefined : { index: q.correct_index ?? null, indexes: q.correct_indexes }}
+              correct={!data.corrections_visible || q.kind === "numerique" || q.kind === "courte" ? undefined : { index: q.correct_index ?? null, indexes: q.correct_indexes, order: q.correct_order }}
               onChange={() => {}}
             />
             {data.corrections_visible && (q.kind === "numerique" || q.kind === "courte") && !q.is_correct && (
@@ -56,6 +61,7 @@ export default function AttemptReview() {
             )}
             {q.explanation && <p className="small muted"><LatexText text={q.explanation} /></p>}
           </section>
+          </Fragment>
         ))}
       </div>
       <p className="mt"><Link href="/mock-exams">← Évaluations</Link></p>

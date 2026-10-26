@@ -39,8 +39,8 @@ BEGIN_RE = re.compile(r"\\begin\s*\{([^{}]+)\}")
 
 
 # Environnements de questions et leur nombre d'arguments obligatoires.
-QUESTION_ENVS = {"qcm": 1, "vraifaux": 2, "numerique": 3, "courte": 2}
-QUESTION_TYPES = ("qcm", "vraifaux", "numerique", "courte")
+QUESTION_ENVS = {"qcm": 1, "vraifaux": 2, "numerique": 3, "courte": 2, "etapes": 1}
+QUESTION_TYPES = ("qcm", "vraifaux", "numerique", "courte", "etapes")
 
 # Packages chargés par la classe educi ou préinstallés dans le service de compilation
 # (services/latex-compiler/educi.cls et warmup.tex : garder les trois listes en accord).
@@ -52,6 +52,17 @@ PRELOADED_PACKAGES = CLASS_PACKAGES | {
 }
 # Figures, ou correction détaillée (qui ne doit pas rester dans le texte du bloc envoyé à l'élève).
 FIGURE_IN_BLOC_RE = re.compile(r"\\begin\s*\{tikzpicture\}|\\includegraphics|\\correction\b")
+
+
+def shuffled_order(key: str, n: int) -> list[int]:
+    """Ordre de présentation des étapes : mélangé, mais toujours le même pour une question (déterministe)."""
+    import random
+
+    order = list(range(n))
+    random.Random(int(hashlib.sha256(f"etapes:{key}".encode()).hexdigest()[:12], 16)).shuffle(order)
+    if n > 1 and order == list(range(n)):
+        order = order[1:] + order[:1]  # jamais déjà dans le bon ordre
+    return order
 
 
 HIDDEN_CMD_RE = re.compile(r"\\(reponse|critere)\s*(?=\{)")
@@ -703,11 +714,11 @@ class _Parser:
             args.append(g[0].strip())
             j = g[1]
         if len(args) < QUESTION_ENVS[name]:
-            usage = {"qcm": "{Énoncé}", "vraifaux": "{Énoncé}{vrai ou faux}", "numerique": "{Énoncé}{réponse}{tolérance}", "courte": "{Énoncé}{réponse ; variante}"}[name]
+            usage = {"qcm": "{Énoncé}", "vraifaux": "{Énoncé}{vrai ou faux}", "numerique": "{Énoncé}{réponse}{tolérance}", "courte": "{Énoncé}{réponse ; variante}", "etapes": "{Consigne}"}[name]
             self.warn(at, f"\\begin{{{name}}} attend {usage}.", "error")
             args += [""] * (QUESTION_ENVS[name] - len(args))
-        choices, hints, correction = [], [], None
-        for m in re.finditer(r"\\(bonne|mauvaise|indice|correction)\s*(?=\{)", s[j:inner_end]):
+        choices, hints, correction, steps = [], [], None, []
+        for m in re.finditer(r"\\(bonne|mauvaise|indice|correction|etape)\s*(?=\{)", s[j:inner_end]):
             arg = read_group(s, j + m.end())
             if not arg:
                 continue
@@ -716,8 +727,12 @@ class _Parser:
                 choices.append({"text": text, "correct": what == "bonne"})
             elif what == "indice":
                 hints.append(text)
+            elif what == "etape":
+                steps.append(text)
             else:
                 correction = text
+        if name == "etapes":
+            choices = steps  # dans l'ordre du source = le bon ordre
         return self.make_question(name, at, args, options, choices, correction, hints)
 
     def make_question(self, name: str, at: int, args: list, options: dict, choices: list, correction, hints: list) -> dict:
@@ -755,6 +770,11 @@ class _Parser:
             if not accepted:
                 self.warn(at, "Réponse courte : indique au moins une réponse acceptée.", "error")
             b["accepted"] = accepted
+        elif name == "etapes":
+            if len(choices) < 2:
+                self.warn(at, "Démonstration à étapes : écris au moins deux \\etape{…}, dans le bon ordre.", "error")
+            display = shuffled_order(b["key"], len(choices))
+            b.update(steps=choices, display=display, choices=[{"text": choices[i]} for i in display])  # choices : ordre présenté
         return b
 
     def question_key(self, explicit: str, at: int) -> str:
@@ -981,15 +1001,17 @@ def public_blocks(blocks: list, reveal_answers: bool) -> list:
     """Blocs envoyés au navigateur. Pour un élève : ni bonnes réponses, ni corrections, ni indices."""
     if reveal_answers:
         return blocks
-    hidden = {"correction", "hints", "answer", "tolerance", "accepted", "scoring"}
+    hidden = {"correction", "hints", "answer", "tolerance", "accepted", "scoring", "steps", "display"}
     out = []
     for b in blocks:
         if b["type"] == "correction":  # contenu ajouté par le serveur seulement après la tentative
             out.append({"type": "correction", "index": b["index"], "questions": b["questions"], "locked": True, "line": b["line"]})
         elif b["type"] in QUESTION_TYPES:
             q = {k: v for k, v in b.items() if k not in hidden}
-            if "choices" in b:
+            if "choices" in b and b["type"] == "qcm":
                 q["choices"] = [{"text": c["text"]} for c in b["choices"]]
+            if b["type"] == "etapes":  # étapes mélangées : le bon ordre reste sur le serveur
+                q["choices"] = [{"text": b["steps"][i]} for i in b["display"]]
             out.append(q)
         elif b["type"] == "sousquestion":  # réponse attendue et critères : sur le serveur seulement
             out.append({**{k: v for k, v in b.items() if k not in ("answer", "criteria")}, "items": public_blocks(b["items"], reveal_answers)})

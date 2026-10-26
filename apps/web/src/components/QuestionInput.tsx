@@ -2,19 +2,21 @@
 import LatexText from "./LatexText";
 
 /** Types de questions corrigés automatiquement par le serveur (voir backend/app/services/grading.py). */
-export type Kind = "qcm" | "qcm_multi" | "vrai_faux" | "numerique" | "courte";
+export type Kind = "qcm" | "qcm_multi" | "vrai_faux" | "numerique" | "courte" | "ordre";
 export type Answer = number | number[] | string;
 
 /** Type d'exercice à partir d'un bloc de leçon LaTeX. */
 export function blockKind(b: { type: string; multi?: boolean }): Kind {
   if (b.type === "qcm") return b.multi ? "qcm_multi" : "qcm";
   if (b.type === "vraifaux") return "vrai_faux";
+  if (b.type === "etapes") return "ordre";
   return b.type as Kind;
 }
 
 export function isAnswered(kind: Kind, value: Answer | undefined): boolean {
   if (value === undefined || value === null) return false;
   if (kind === "qcm_multi") return Array.isArray(value) && value.length > 0;
+  if (kind === "ordre") return Array.isArray(value); // au moins une étape déplacée (l'ordre présenté n'est jamais le bon)
   if (kind === "numerique" || kind === "courte") return String(value).trim() !== "";
   return true;
 }
@@ -26,12 +28,13 @@ interface Props {
   value: Answer | undefined;
   onChange: (v: Answer) => void;
   disabled?: boolean;
-  /** Après correction : bonnes réponses à colorer. */
-  correct?: { index?: number | null; indexes?: number[] };
+  /** Après correction : bonnes réponses à colorer ; pour des étapes, le bon ordre (positions présentées). */
+  correct?: { index?: number | null; indexes?: number[]; order?: number[] };
   label: string;
 }
 
 export default function QuestionInput({ kind, choices, unit, value, onChange, disabled, correct, label }: Props) {
+  if (kind === "ordre") return <OrderInput choices={choices} value={value} onChange={onChange} disabled={disabled} correct={correct?.order} label={label} />;
   if (kind === "numerique" || kind === "courte") {
     return (
       <div className="row" style={{ flexWrap: "nowrap", maxWidth: 360 }}>
@@ -77,6 +80,47 @@ export default function QuestionInput({ kind, choices, unit, value, onChange, di
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** Démonstration à étapes : l'élève remet les étapes dans l'ordre (boutons ↑ ↓, utilisables au doigt).
+ * Valeur : positions des étapes telles que présentées, dans l'ordre choisi. */
+function OrderInput({ choices, value, onChange, disabled, correct, label }: {
+  choices: string[]; value: Answer | undefined; onChange: (v: Answer) => void; disabled?: boolean; correct?: number[]; label: string;
+}) {
+  const order = Array.isArray(value) && value.length === choices.length ? value : choices.map((_, i) => i);
+  const move = (k: number, delta: number) => {
+    const next = [...order];
+    [next[k], next[k + delta]] = [next[k + delta], next[k]];
+    onChange(next);
+  };
+  return (
+    <div className="stack tight" aria-label={label}>
+      {!correct && <span className="small muted">Remets les étapes dans l&apos;ordre de la démonstration, puis valide.</span>}
+      <ol className="order-list">
+        {order.map((pos, k) => {
+          const state = correct ? (correct[k] === pos ? "right" : "wrong") : "";
+          return (
+            <li key={pos} className={`choice ${state}`}>
+              <span className="order-num">{k + 1}</span>
+              <span className="grow"><LatexText text={choices[pos]} /></span>
+              {!disabled && !correct && (
+                <span className="order-moves">
+                  <button type="button" className="btn sm ghost" disabled={k === 0} onClick={() => move(k, -1)} aria-label={`Monter l'étape ${k + 1}`}>↑</button>
+                  <button type="button" className="btn sm ghost" disabled={k === order.length - 1} onClick={() => move(k, 1)} aria-label={`Descendre l'étape ${k + 1}`}>↓</button>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      {correct && correct.some((pos, k) => order[k] !== pos) && (
+        <div className="small">
+          <strong>Bon ordre :</strong>
+          <ol style={{ margin: "0.2rem 0 0", paddingLeft: "1.2rem" }}>{correct.map((pos) => <li key={pos}><LatexText text={choices[pos]} /></li>)}</ol>
+        </div>
+      )}
     </div>
   );
 }

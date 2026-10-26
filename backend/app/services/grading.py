@@ -8,16 +8,29 @@ Types de questions (Exercise.kind) :
 - vrai_faux   : choices = ["Vrai", "Faux"], correct_index ; réponse = 0 ou 1
 - numerique   : answer.value, answer.tolerance (écart absolu) ; réponse = nombre (virgule ou point, fraction a/b acceptée)
 - courte      : answer.accepted = réponses acceptées ; comparaison sans accents, casse, espaces ni ponctuation finale
+- ordre       : étapes d'une démonstration ; choices = étapes dans le BON ordre (jamais envoyé tel quel à l'élève),
+                answer.display = ordre de présentation (indices de choices). Réponse = positions présentées, dans
+                l'ordre choisi par l'élève. Note partielle : part des étapes à la bonne place.
 """
 import re
 import unicodedata
 from dataclasses import dataclass
 
-KINDS = ("qcm", "qcm_multi", "vrai_faux", "numerique", "courte")
+KINDS = ("qcm", "qcm_multi", "vrai_faux", "numerique", "courte", "ordre")
 KIND_LABELS = {
     "qcm": "QCM", "qcm_multi": "QCM à plusieurs réponses", "vrai_faux": "Vrai ou faux",
-    "numerique": "Réponse numérique", "courte": "Réponse courte",
+    "numerique": "Réponse numérique", "courte": "Réponse courte", "ordre": "Étapes à remettre dans l'ordre",
 }
+
+
+def presented_choices(exercise) -> list:
+    """Choix tels que l'élève les voit : pour une démonstration à étapes, dans l'ordre mélangé (le bon ordre reste
+    sur le serveur). À utiliser partout où des choix partent vers un élève ou le tuteur avant la tentative."""
+    choices = list(exercise.choices or [])
+    if (exercise.kind or "qcm") == "ordre":
+        display = (exercise.answer or {}).get("display") or list(range(len(choices)))
+        return [choices[i] for i in display if 0 <= i < len(choices)]
+    return choices
 
 
 @dataclass
@@ -79,6 +92,14 @@ def grade(exercise, response) -> Grade:
         tol = abs(parse_number(answer.get("tolerance", 0)) or 0.0)
         ok = abs(x - value) <= tol + 1e-9
         return Grade(1.0 if ok else 0.0, ok)
+    if kind == "ordre":
+        display = answer.get("display") or []
+        n = len(display)
+        if not isinstance(response, list) or sorted(response) != list(range(n)) or any(isinstance(i, bool) or not isinstance(i, int) for i in response):
+            return Grade(0, False, valid=False)
+        chosen = [display[p] for p in response]  # indices des étapes, dans l'ordre choisi
+        right = sum(1 for i, step in enumerate(chosen) if step == i)
+        return Grade(round(right / n, 4) if n else 0.0, right == n)
     if kind == "courte":
         if not isinstance(response, str) or not response.strip():
             return Grade(0, False, valid=False)
@@ -100,6 +121,9 @@ def solution(exercise) -> dict:
         return {"value": answer.get("value"), "tolerance": answer.get("tolerance", 0), "unit": answer.get("unit", "")}
     if kind == "courte":
         return {"accepted": answer.get("accepted", [])[:1]}
+    if kind == "ordre":  # positions présentées, dans le bon ordre
+        display = answer.get("display") or []
+        return {"correct_order": [display.index(i) for i in range(len(display)) if i in display]}
     return {}
 
 
@@ -115,4 +139,6 @@ def answer_text(exercise) -> str:
         return f"{answer.get('value')} {answer.get('unit', '')}".strip()
     if kind == "courte":
         return " ; ".join(answer.get("accepted", []))
+    if kind == "ordre":
+        return " → ".join(str(c) for c in exercise.choices or [])
     return ""

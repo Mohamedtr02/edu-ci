@@ -5,12 +5,14 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import LEVELS
 from app.core.deps import get_current_user, require_roles
+from app.core.time import utcnow
 from app.db.session import get_db
-from app.models import Attempt, Course, Exercise, LatexBuild, Lesson, LessonVersion, Subject, User
+from app.models import Attempt, Course, Exercise, LatexBuild, Lesson, LessonVersion, SelfAssessment, Subject, User
 from app.services.access import exercise_in_open_exam
-from app.services.grading import grade, solution
+from app.services.grading import grade, presented_choices, solution
 from app.services.hints import served_hints
 from app.services.latex_build import compiler_enabled, request_build, run_build
+from app.services.latex_lesson import iter_blocks
 from app.services.lessons import count_lessons, library_lesson_filter, shared_correction, unlocked_corrections, visible_version
 
 router = APIRouter(tags=["catalogue"])
@@ -105,7 +107,7 @@ def get_lesson(lesson_id: int, background: BackgroundTasks, user: User = Depends
         item = {
             "id": e.id,
             "question": e.question,
-            "choices": e.choices,
+            "choices": presented_choices(e),
             "difficulty": e.difficulty,
             "kind": e.kind,
             "hint_count": len(served_hints(e)),
@@ -273,3 +275,55 @@ def patch_course(course_id: int, data: CoursePatch, user: User = Depends(require
         course.published = data.published
     db.commit()
     return _course_out(db, course)
+
+
+# --- Auto-évaluation guidée des démonstrations ---------------------------------------------------------
+
+
+def _self_check_target(db: Session, student: User, lesson_id: int, uid: str) -> tuple[Lesson, dict]:
+    lesson = db.get(Lesson, lesson_id)
+    if lesson is None:
+        raise HTTPException(status_code=404, detail="Leçon introuvable.")
+    version = visible_version(db, student, lesson)  # 404 si l'élève n'y a pas accès
+    for _, b in iter_blocks(version.blocks if version else []):
+        if b["type"] == "sousquestion" and b["uid"] == uid and b["format"] == "autoeval":
+            return lesson, b
+    raise HTTPException(status_code=404, detail="Question à auto-évaluer introuvable.")
+
+
+def self_check_out(row: SelfAssessment | None, block: dict) -> dict:
+    """Ce que l'élève voit de son auto-évaluation : réponse attendue et critères seulement une fois révélés."""
+    if row is None:
+        return {"revealed": False, "total": len(block.get("criteria") or [])}
+    return {"revealed": True, "answer": block.get("answer"), "criteria": block.get("criteria") or [], "total": row.total,
+            "checked": row.checked, "submitted": row.submitted_at is not None}
+
+
+@router.post("/lessons/{lesson_id}/self-check/{uid}/reveal")
+def reveal_self_check(lesson_id: int, uid: str, student: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    """L'élève a rédigé sa réponse sur son cahier : il voit la réponse attendue et les critères pour s'évaluer."""
+    lesson, block = _self_check_target(db, student, lesson_id, uid)
+    row = db.scalar(select(SelfAssessment).where(SelfAssessment.student_id == student.id, SelfAssessment.lesson_id == lesson.id, SelfAssessment.uid == uid))
+    if row is None:
+        row = SelfAssessment(student_id=student.id, lesson_id=lesson.id, uid=uid, total=len(block.get("criteria") or []))
+        db.add(row)
+        db.commit()
+    return self_check_out(row, block)
+
+
+class SelfCheckIn(BaseModel):
+    checked: list[int] = Field(default_factory=list, max_length=50)
+
+
+@router.put("/lessons/{lesson_id}/self-check/{uid}")
+def save_self_check(lesson_id: int, uid: str, data: SelfCheckIn, student: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+    lesson, block = _self_check_target(db, student, lesson_id, uid)
+    row = db.scalar(select(SelfAssessment).where(SelfAssessment.student_id == student.id, SelfAssessment.lesson_id == lesson.id, SelfAssessment.uid == uid))
+    if row is None:
+        raise HTTPException(status_code=409, detail="Affiche d'abord la réponse attendue pour t'évaluer.")
+    total = len(block.get("criteria") or [])
+    if any(i < 0 or i >= total for i in data.checked):
+        raise HTTPException(status_code=422, detail="Critère inconnu.")
+    row.checked, row.total, row.submitted_at = sorted(set(data.checked)), total, utcnow()
+    db.commit()
+    return self_check_out(row, block)

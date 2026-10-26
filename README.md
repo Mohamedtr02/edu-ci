@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         164 tests (pytest)
+  tests/         168 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -156,6 +156,19 @@ l'éditeur ajoute ceux qui manquent. L'onglet *Exercices* montre la couverture (
 auto-évaluation, 🔴 aucun QCM) ; l'aperçu signale, sans IA, une bonne réponse de QCM qui ne correspond pas à
 `\reponse`, une sous-question sans réponse ni correction, un identifiant en double (erreur : la version ne peut pas
 être créée). `\reponse` et `\critere` ne sont jamais envoyés aux élèves ni imprimés dans leur PDF.
+
+**Démonstrations.** Deux formats, sans IA :
+- *démonstration à étapes* : `\begin{etapes}{Consigne} \etape{…} \etape{…} \end{etapes}`, étapes écrites dans le bon
+  ordre ; l'élève les reçoit mélangées (toujours dans le même ordre pour une question) et les remet en place avec
+  ↑ ↓ ; note partielle = part des étapes à la bonne place ; le bon ordre ne quitte le serveur qu'après la tentative ;
+- *auto-évaluation guidée* (`\begin{question}[type=demonstration]` avec `\reponse` et `\critere`) : l'élève rédige sur
+  son cahier, révèle la réponse attendue et les critères, coche ceux qu'il a atteints ; enregistré pour le suivi,
+  sans note.
+
+**Évaluations par exercice.** Dans la banque, « Tout l'exercice » sélectionne toutes ses questions. Dans l'évaluation,
+elles restent groupées dans l'ordre de la leçon, avec l'énoncé commun (texte, figures, images) affiché une fois et le
+texte de chaque sous-question ; c'est figé à la création et repris dans le sujet et le corrigé PDF. La correction
+détaillée suit les règles de visibilité de l'évaluation.
 
 **Corrections détaillées.** Une `\correction{…}` peut se placer dans la question, ou **après** les questions d'un
 exercice : elle corrige alors toutes les questions écrites depuis le dernier titre (`\subsection`…). Elle reste sur

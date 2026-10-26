@@ -121,6 +121,23 @@ class LatexBuild(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class SelfAssessment(Base):
+    """Auto-évaluation d'une démonstration (sous-question type=demonstration) : l'élève rédige sur son cahier, révèle la
+    réponse attendue et les critères, puis coche ceux qu'il a atteints. Suivi pédagogique, pas une note."""
+
+    __tablename__ = "self_assessments"
+    __table_args__ = (UniqueConstraint("student_id", "lesson_id", "uid"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    lesson_id: Mapped[int] = mapped_column(ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
+    uid: Mapped[str] = mapped_column(String(64))  # identifiant de la sous-question (ex1.b)
+    total: Mapped[int] = mapped_column(Integer, default=0)  # nombre de critères
+    checked: Mapped[list | None] = mapped_column(JSON, nullable=True)  # critères cochés (indices)
+    revealed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class FigureRender(Base):
     """Figure TikZ compilée seule pour l'aperçu de l'éditeur, identifiée par l'empreinte de son code (et du préambule) :
     une figure inchangée n'est jamais recompilée."""

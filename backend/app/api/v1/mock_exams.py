@@ -18,7 +18,9 @@ from app.models import (
     ClassMembership,
     Course,
     Exercise,
+    LatexBuild,
     Lesson,
+    LessonVersion,
     MockExam,
     MockExamAttempt,
     MockExamQuestion,
@@ -35,11 +37,13 @@ from app.services.evaluations import (
     deadline,
     frozen,
     results_visible,
+    exercise_context,
     snapshot_of,
     state,
 )
 from app.services.exam_pdf import VARIANTS, exam_latex
-from app.services.grading import grade, solution
+from app.services.grading import grade, presented_choices, solution
+from app.services.latex_lesson import iter_blocks
 from app.services.latex_build import build_out, request_build, run_build
 from app.services.notifications import notify
 
@@ -114,13 +118,40 @@ def _settings_out(exam: MockExam) -> dict:
     }
 
 
+def in_lesson_order(db: Session, exercises: list[Exercise]) -> list[Exercise]:
+    """Questions d'un même exercice regroupées, dans l'ordre de la leçon (a, b, c…)."""
+    positions: dict[int, dict[str, int]] = {}
+    for lesson_id in {e.lesson_id for e in exercises}:
+        lesson = db.get(Lesson, lesson_id)
+        version = db.get(LessonVersion, lesson.current_version_id) if lesson and lesson.current_version_id else None
+        positions[lesson_id] = {b["key"]: k for k, (_, b) in enumerate(iter_blocks(version.blocks if version else [])) if b.get("key")}
+    first = {}
+    for e in exercises:  # rang du premier choix de chaque leçon : l'ordre des leçons choisi est conservé
+        first.setdefault(e.lesson_id, len(first))
+    return sorted(exercises, key=lambda e: (first[e.lesson_id], positions[e.lesson_id].get(e.latex_key or "", 10**6), e.id))
+
+
+def context_out(db: Session, q, cache: dict) -> dict | None:
+    """Contexte d'exercice d'une question figée, avec la compilation qui fournit ses figures (si elle existe encore)."""
+    ctx = getattr(q, "context", None)
+    if not ctx:
+        return None
+    key = (ctx["lesson_id"], ctx["source_hash"])
+    if key not in cache:
+        build = db.scalar(select(LatexBuild).where(LatexBuild.lesson_id == key[0], LatexBuild.source_hash == key[1], LatexBuild.status == "ready"))
+        cache[key] = {"id": build.id, "figures": [f is not None for f in (build.figures or [])]} if build else None
+    return {"exercise": ctx["exercise"], "statement": ctx["statement"], "subquestion": ctx["subquestion"], "build": cache[key]}
+
+
 def _exam_out(db: Session, exam: MockExam, *, user: User, with_answers: bool = False) -> dict:
     subject = db.get(Subject, exam.subject_id)
     questions = []
+    builds: dict = {}
     for mq, ex in _rows(db, exam):
         q = frozen(mq, ex)
         item = {
-            "exercise_id": mq.exercise_id, "position": mq.position, "kind": q.kind, "question": q.question, "choices": q.choices,
+            "exercise_id": mq.exercise_id, "position": mq.position, "kind": q.kind, "question": q.question, "choices": presented_choices(q),
+            "context": context_out(db, q, builds),
             "unit": (q.answer or {}).get("unit", "") if q.kind == "numerique" else "", "points": mq.points,
         }
         if with_answers:
@@ -198,8 +229,9 @@ def create_mock_exam(data: MockExamIn, user: User = Depends(require_roles("stude
     db.add(exam)
     db.flush()
     titles = dict(db.execute(select(Lesson.id, Lesson.title).where(Lesson.id.in_({e.lesson_id for e in chosen}))).all())
-    for i, ex in enumerate(chosen, start=1):
-        db.add(MockExamQuestion(exam_id=exam.id, exercise_id=ex.id, position=i, points=data.points, snapshot=snapshot_of(ex, titles.get(ex.lesson_id, ""))))
+    for i, ex in enumerate(in_lesson_order(db, chosen), start=1):
+        db.add(MockExamQuestion(exam_id=exam.id, exercise_id=ex.id, position=i, points=data.points,
+                                snapshot=snapshot_of(ex, titles.get(ex.lesson_id, ""), exercise_context(db, ex))))
     if klass:
         when = f" Ouverture le {exam.opens_at:%d/%m à %H:%M}." if exam.opens_at and exam.opens_at > utcnow() else ""
         until = f" À rendre avant le {exam.closes_at:%d/%m à %H:%M}." if exam.closes_at else ""
@@ -356,6 +388,7 @@ def _review(db: Session, attempt: MockExamAttempt, viewer: User) -> dict:
     show_corrections = staff or corrections_visible(exam)
     answers = attempt.answers or {}
     items = []
+    builds: dict = {}
     wrong_lessons: dict[int, tuple[str, int]] = {}
     for mq, ex in _rows(db, exam):
         q = frozen(mq, ex)
@@ -363,7 +396,8 @@ def _review(db: Session, attempt: MockExamAttempt, viewer: User) -> dict:
         result = grade(q, chosen) if chosen is not None else None
         ok = bool(result and result.is_correct)
         item = {
-            "exercise_id": mq.exercise_id, "kind": q.kind, "question": q.question, "choices": q.choices, "points": mq.points,
+            "exercise_id": mq.exercise_id, "kind": q.kind, "question": q.question, "choices": presented_choices(q), "points": mq.points,
+            "context": context_out(db, q, builds),
             "unit": (q.answer or {}).get("unit", "") if q.kind == "numerique" else "",
             "chosen_index": chosen if q.kind in ("qcm", "vrai_faux") else None, "response": chosen,
         }

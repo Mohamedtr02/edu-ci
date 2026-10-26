@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from app.models import Exercise, Lesson
 from app.services.ai_config import PROVIDERS, AIConfig
 from app.services.ai_providers import ChatText, ProviderError, chat
-from app.services.grading import answer_text
+from app.services.grading import answer_text, presented_choices
 from app.services.hints import served_hints
 from app.services.tutor_retrieval import TutorSource
 
@@ -93,8 +93,8 @@ def build_system(req: TutorRequest) -> str:
     context = []
     if req.exercise:
         ex = f"Exercice en cours sur la plateforme : {req.exercise.question}"
-        if req.exercise.choices:
-            ex += f"\nChoix : {req.exercise.choices}"
+        if req.exercise.choices:  # ordre mélangé pour des étapes : le bon ordre est la réponse
+            ex += f"\nChoix : {presented_choices(req.exercise)}"
         if req.exercise_attempted:  # la correction a déjà été montrée à l'élève
             ex += f"\nBonne réponse : {answer_text(req.exercise)}. Explication : {req.exercise.explanation}"
         context.append(ex)

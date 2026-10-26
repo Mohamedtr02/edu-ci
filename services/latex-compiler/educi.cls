@@ -92,3 +92,20 @@
   {\par}
 \newcommand{\reponse}[1]{}
 \newcommand{\critere}[1]{}
+
+% --- Démonstration à étapes : \begin{etapes}{Consigne} \etape{…} \etape{…} \end{etapes} ---
+% Les étapes s'écrivent dans le BON ordre (lu par la plateforme, qui les mélange pour l'élève).
+% Dans le PDF : imprimées mélangées (paires puis impaires), avec une case pour les numéroter.
+\newcounter{educistep}
+\newcount\educi@k
+\newcommand{\etape}[1]{}
+\newenvironment{etapes}[2][]{%
+  \educiquestion{#2}\par\noindent\textit{Numérote les étapes dans le bon ordre.}%
+  \setcounter{educistep}{0}%
+  \def\etape##1{\stepcounter{educistep}\expandafter\gdef\csname educi@etape@\arabic{educistep}\endcsname{##1}}}%
+  {\begin{enumerate}[label=\Alph*.,itemsep=1pt]%
+   \educi@k=2 \loop\ifnum\educi@k<\numexpr\value{educistep}+1\relax
+     \item \rule{1cm}{0.4pt}\quad\csname educi@etape@\the\educi@k\endcsname\advance\educi@k by 2 \repeat
+   \educi@k=1 \loop\ifnum\educi@k<\numexpr\value{educistep}+1\relax
+     \item \rule{1cm}{0.4pt}\quad\csname educi@etape@\the\educi@k\endcsname\advance\educi@k by 2 \repeat
+   \end{enumerate}}

@@ -22,6 +22,7 @@ from app.models import (
     MockExam,
     Publication,
     SchoolClass,
+    SelfAssessment,
     Subject,
     User,
 )
@@ -647,9 +648,17 @@ def lesson_view(db: Session, user: User, lesson: Lesson, version: LessonVersion)
     blocks = public_blocks(version.blocks, reveal_answers=staff_view)
     if user.role == "student":  # corrections détaillées : seulement après les réponses aux questions liées
         blocks = reveal_corrections(blocks, version.blocks, unlocked_corrections(db, user.id, lesson.id, version.blocks))
+        # Auto-évaluations : réponse attendue et critères seulement si l'élève les a déjà révélés.
+        from app.api.v1.catalog import self_check_out  # import local : évite une dépendance circulaire
+
+        full = {b["uid"]: b for _, b in iter_blocks(version.blocks) if b["type"] == "sousquestion"}
+        rows = {r.uid: r for r in db.scalars(select(SelfAssessment).where(SelfAssessment.student_id == user.id, SelfAssessment.lesson_id == lesson.id))}
+        for _, b in iter_blocks(blocks):
+            if b["type"] == "sousquestion" and b["format"] == "autoeval" and b["uid"] in full:
+                b["self_check"] = self_check_out(rows.get(b["uid"]), full[b["uid"]])
     ids = exercise_ids_by_key(db, lesson.id) if version.id == lesson.current_version_id else {}
     for _, b in iter_blocks(blocks, include_corrections=True):  # ici, seulement les corrections déjà autorisées
-        if b["type"] in ("qcm", "vraifaux", "numerique", "courte"):
+        if b["type"] in ("qcm", "vraifaux", "numerique", "courte", "etapes"):
             b["exercise_id"] = ids.get(b["key"])
         elif b["type"] == "image":
             b["asset_id"] = (version.assets or {}).get(b["path"])

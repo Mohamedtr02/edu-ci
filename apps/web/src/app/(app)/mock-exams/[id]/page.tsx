@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { ExerciseHeader, SubquestionText, startsExercise } from "@/components/ExerciseContext";
 import EvaluationSettingsFields, { STATE_LABELS, settingsBody, settingsFrom, type EvalSettings } from "@/components/EvaluationSettings";
 import LatexText from "@/components/LatexText";
 import QuestionInput, { isAnswered, type Answer, type Kind } from "@/components/QuestionInput";
@@ -267,8 +268,11 @@ function Taking({ exam, attempt }: { exam: any; attempt: { attempt_id: number; d
       {left === 0 && <Notice>Temps écoulé : ta copie est en cours d&apos;envoi.</Notice>}
       <div className="stack mt">
         {exam.questions.map((q: any, n: number) => (
-          <section className="card stack" key={q.exercise_id}>
+          <Fragment key={q.exercise_id}>
+          {startsExercise(exam.questions, n) && <ExerciseHeader ctx={q.context} />}
+          <section className="card stack">
             <div className="row between"><strong>Question {n + 1}</strong>{q.points > 1 && <span className="small muted">{q.points} points</span>}</div>
+            {q.context && <SubquestionText ctx={q.context} />}
             <div><LatexText text={q.question} /></div>
             <QuestionInput
               kind={(q.kind ?? "qcm") as Kind}
@@ -279,6 +283,7 @@ function Taking({ exam, attempt }: { exam: any; attempt: { attempt_id: number; d
               onChange={(v) => setAnswers({ ...answers, [q.exercise_id]: v })}
             />
           </section>
+          </Fragment>
         ))}
       </div>
       <div className="mt row">

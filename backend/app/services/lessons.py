@@ -126,7 +126,7 @@ def make_current(db: Session, lesson: Lesson, version: LessonVersion) -> None:
 
 def question_fields(b: dict) -> dict | None:
     """Bloc de question LaTeX -> champs d'exercice (corrigé par services/grading.py). None si inutilisable."""
-    if b["type"] not in ("qcm", "vraifaux", "numerique", "courte"):
+    if b["type"] not in ("qcm", "vraifaux", "numerique", "courte", "etapes"):
         return None
     common = dict(question=b["statement"], explanation=b.get("correction") or "", difficulty=b.get("difficulty", 1))
     if b["type"] == "qcm":
@@ -147,6 +147,10 @@ def question_fields(b: dict) -> dict | None:
         if not b.get("accepted"):
             return None
         return {**common, "kind": "courte", "choices": [], "correct_index": None, "answer": {"accepted": b["accepted"]}}
+    if b["type"] == "etapes":
+        if len(b.get("steps", [])) < 2:
+            return None
+        return {**common, "kind": "ordre", "choices": b["steps"], "correct_index": None, "answer": {"display": b["display"]}}
     return None
 
 
@@ -214,7 +218,7 @@ def shared_correction(db: Session, exercise: Exercise) -> int | None:
         return None
     version = db.get(LessonVersion, lesson.current_version_id)
     for _, b in iter_blocks(version.blocks):
-        if b.get("key") == exercise.latex_key and b["type"] in ("qcm", "vraifaux", "numerique", "courte"):
+        if b.get("key") == exercise.latex_key and b["type"] in ("qcm", "vraifaux", "numerique", "courte", "etapes"):
             return b.get("shared_correction")
     return None
 

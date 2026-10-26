@@ -275,3 +275,8 @@ th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-s
   .editor-code .cm-editor { height: 55vh; }
   .editor-pane { max-height: none; }
 }
+
+.order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.order-list .choice { display: flex; align-items: center; gap: 0.6rem; cursor: default; }
+.order-num { font-weight: 800; min-width: 1.4rem; text-align: center; }
+.order-moves { display: flex; gap: 0.2rem; }
