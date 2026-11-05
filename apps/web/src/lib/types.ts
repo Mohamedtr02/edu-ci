@@ -10,6 +10,7 @@ export interface User {
   serie: string | null;
   subject_id: number | null;
   email_verified: boolean;
+  mfa_enabled: boolean;
 }
 
 export interface Level {

@@ -32,6 +32,12 @@ def create_access_token(user_id: int, role: str, token_version: int = 0) -> str:
     )
 
 
+def create_mfa_token(user_id: int, token_version: int) -> str:
+    """Jeton intermédiaire après un mot de passe correct : n'ouvre pas de session, seulement l'étape du code (5 min)."""
+    expires = datetime.now(timezone.utc) + timedelta(minutes=5)
+    return jwt.encode({"sub": str(user_id), "tv": token_version, "purpose": "mfa", "exp": expires}, settings.secret_key, algorithm="HS256")
+
+
 def decode_access_token(token: str) -> dict:
     """Lève jwt.PyJWTError si le jeton est invalide ou expiré."""
     return jwt.decode(token, settings.secret_key, algorithms=["HS256"])

@@ -13,3 +13,4 @@ class UserOut(BaseModel):
     serie: str | None = None
     subject_id: int | None = None
     email_verified: bool = False
+    mfa_enabled: bool = False

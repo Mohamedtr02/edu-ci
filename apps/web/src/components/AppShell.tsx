@@ -94,6 +94,11 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const items = NAV[user.role];
   const verifyBanner = !user.email_verified && <VerifyBanner email={user.email ?? ""} />;
+  const mfaBanner = user.role === "admin" && !user.mfa_enabled && (
+    <div className="alert" role="status" style={{ marginBottom: "1rem" }}>
+      <strong>Double authentification obligatoire.</strong> Active-la dans <Link href="/account">Mon compte</Link> pour utiliser l&apos;administration.
+    </div>
+  );
   return (
     <div className="shell">
       <div className="topbar">
@@ -155,6 +160,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
       <main className="main" id="contenu">
         {verifyBanner}
+        {mfaBanner}
         {children}
       </main>
     </div>

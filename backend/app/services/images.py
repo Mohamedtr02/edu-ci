@@ -2,13 +2,15 @@
 import re
 import struct
 
+ACTIVE_SVG = re.compile(rb"<script|javascript:|vbscript:|<foreignobject|<iframe|<embed|<object|<!entity|<[^>]*\son[a-z]+\s*=")
 SIGNATURES = {".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8",), ".jpeg": (b"\xff\xd8",), ".pdf": (b"%PDF",)}
 
 
 def real_type_matches(ext: str, data: bytes) -> bool:
     if ext == ".svg":
-        head = data[:4096].lower()
-        return b"<svg" in head and b"<script" not in data.lower() and b"javascript:" not in data.lower()
+        low = data.lower()
+        # Contenu actif refusé : scripts, gestionnaires d'événements (onload=…), contenus HTML intégrés, entités XML.
+        return b"<svg" in low[:4096] and not ACTIVE_SVG.search(low)
     sigs = SIGNATURES.get(ext)
     return sigs is None or data.startswith(sigs)
 

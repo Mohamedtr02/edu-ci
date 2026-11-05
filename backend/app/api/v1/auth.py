@@ -15,6 +15,7 @@ from app.core.security import (
     COOKIE_NAME,
     DUMMY_HASH,
     create_access_token,
+    create_mfa_token,
     hash_password,
     verify_password,
 )
@@ -78,6 +79,12 @@ class AuthOut(BaseModel):
     token_type: str = "bearer"
 
 
+class MfaChallenge(BaseModel):
+    """Mot de passe correct, double authentification active : le code est demandé avant d'ouvrir la session."""
+    mfa_required: bool = True
+    mfa_token: str
+
+
 def check_serie(level: str | None, serie: str | None) -> str | None:
     allowed = SERIES.get(level or "")
     if not allowed:
@@ -135,7 +142,7 @@ def register(data: RegisterIn, response: Response, background: BackgroundTasks, 
     return AuthOut(user=UserOut.model_validate(user), access_token=token)
 
 
-@router.post("/login", response_model=AuthOut)
+@router.post("/login", response_model=AuthOut | MfaChallenge)
 def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
     email = data.email.strip().lower()
     _check_rate(email)
@@ -151,6 +158,8 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
                                                         "Pour annuler, écris à l'assistance avant cette date.")
         raise HTTPException(status_code=403, detail="Ce compte est suspendu. Écris à l'assistance pour en savoir plus.")
     _failed.pop(email, None)
+    if user.mfa_enabled:
+        return MfaChallenge(mfa_token=create_mfa_token(user.id, user.token_version or 0))
     token = create_access_token(user.id, user.role, user.token_version or 0)
     _set_cookie(response, token)
     return AuthOut(user=UserOut.model_validate(user), access_token=token)

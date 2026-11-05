@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         189 tests (pytest)
+  tests/         207 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -325,6 +325,23 @@ Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indi
 - **Suppression par l'utilisateur** : *Mon compte → Supprimer mon compte*, avec le même délai de 30 jours. Les parents d'un élève sont prévenus. Le dernier administrateur actif ne peut pas partir.
 - **Adresse perdue** : après vérification de l'identité, l'administration envoie un lien de confirmation vers la nouvelle adresse. L'adresse ne change qu'une fois ce lien ouvert.
 - **Journal d'audit** (table `audit_logs`) : chaque opération sensible est tracée (qui, quoi, quel compte, motif). Le nom et l'adresse du compte y restent lisibles même après sa suppression.
+
+## Sécurité
+
+- **Double authentification** (*Mon compte*) : code à 6 chiffres d'une application d'authentification (TOTP, RFC 6238) et 10 codes de secours à usage unique.
+  - Elle est **obligatoire pour les administrateurs** (`REQUIRE_ADMIN_MFA=true`) : tant qu'elle n'est pas activée, l'administration est refusée.
+  - Un code déjà utilisé est refusé, et les essais sont limités (5 par 15 min).
+  - Le secret est chiffré en base.
+  - Téléphone perdu : un autre administrateur la réinitialise depuis la fiche du compte. Pour le seul administrateur, il faut effacer les colonnes `totp_*` de son compte dans Neon → SQL Editor.
+- **Isolation des données** : des tests automatiques (`test_security.py`) vérifient que :
+  - chaque route privée exige une connexion et chaque route d'administration refuse les autres profils (toutes les routes sont parcourues) ;
+  - les vues d'un élève ne sont visibles que par lui, ses parents acceptés et ses enseignants ;
+  - un enseignant n'atteint jamais la classe d'un autre ;
+  - les champs de recherche ne sont pas injectables.
+- **Fichiers téléversés** : le contenu réel est vérifié, pas seulement l'extension (PDF, Word, texte, images). Les SVG avec contenu actif (scripts, `onload=`, `foreignObject`, entités) sont refusés. Les archives Word anormalement volumineuses une fois décompressées sont refusées.
+- **En-têtes** :
+  - côté site : politique de sécurité du contenu (rien ne se charge depuis un autre site, pas d'affichage dans le cadre d'un site tiers), `nosniff`, `Referrer-Policy`, `Permissions-Policy`, et HSTS en production ;
+  - côté API : `nosniff`, `X-Frame-Options`, et `Cache-Control: no-store` sur les réponses.
 
 ## Avant toute mise en production
 

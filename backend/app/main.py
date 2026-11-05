@@ -24,6 +24,7 @@ from app.api.v1 import (
     documents,
     library,
     links,
+    mfa,
     mock_exams,
     notifications,
     official,
@@ -56,6 +57,19 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     logging.getLogger("edu-ci").exception("Erreur imprévue %s sur %s %s", ref, request.method, request.url.path)
     return JSONResponse(status_code=500, content={"detail": f"Erreur interne du serveur (référence {ref}). Réessaie ; si cela recommence, "
                                                              f"transmets cette référence à l'administrateur."})
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """En-têtes par défaut (une route peut les préciser) : pas d'interprétation du type, pas d'affichage dans un site tiers,
+    et pas de mise en cache des réponses personnelles par un intermédiaire."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 # Le frontend appelle l'API via un proxy same-origin (/api/*), le CORS ne sert
@@ -96,7 +110,7 @@ def meta(db: Session = Depends(get_db)):
     }
 
 
-for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, admin_accounts, ai_admin, documents, library, bank, authoring, support):
+for module in (auth, mfa, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, admin_accounts, ai_admin, documents, library, bank, authoring, support):
     api.include_router(module.router)
 
 app.include_router(api)

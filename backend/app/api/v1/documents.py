@@ -15,7 +15,7 @@ from app.core.deps import require_roles
 from app.db.session import get_db
 from app.models import Document, DocumentChunk, Subject, User
 from app.services import blob_storage
-from app.services.documents import ALLOWED, DOC_KINDS, KIND_LABELS, file_bytes, process_document, reembed_all, storage_path
+from app.services.documents import ALLOWED, DOC_KINDS, KIND_LABELS, file_bytes, process_document, real_document_type, reembed_all, storage_path
 from app.services.retrieval import search
 
 router = APIRouter(prefix="/documents", tags=["documents pédagogiques"])
@@ -135,6 +135,8 @@ async def upload_document(
     size = len(buffer)
     if size == 0:
         raise HTTPException(status_code=422, detail="Fichier vide.")
+    if problem := real_document_type(ext, bytes(buffer)):
+        raise HTTPException(status_code=422, detail=f"Fichier refusé : {problem}.")
     storage_name = f"{uuid.uuid4().hex}{ext}"
     doc = Document(
         title=title.strip(), kind=kind, subject_id=subject_id, level=level, exam=exam, year=year, description=description.strip(),

@@ -2,6 +2,7 @@
 import io
 import logging
 import re
+import zipfile
 from pathlib import Path
 
 from sqlalchemy import delete, select
@@ -25,6 +26,32 @@ OVERLAP_CHARS = 200
 
 class ExtractionError(Exception):
     pass
+
+
+BINARY_SIGNATURES = (b"%PDF", b"PK\x03\x04", b"MZ", b"\x7fELF", b"\xff\xd8", b"\x89PNG", b"GIF8", b"Rar!", b"7z\xbc\xaf")
+MAX_DOCX_XML = 60 * 1024 * 1024  # texte décompressé d'un Word : au-delà, archive suspecte (bombe de décompression)
+
+
+def real_document_type(ext: str, data: bytes) -> str | None:
+    """Vérifie le contenu réel (pas seulement l'extension). Renvoie la raison du refus, ou None."""
+    if ext == ".pdf":
+        return None if b"%PDF-" in data[:1024] else "ce fichier n'est pas un vrai PDF"
+    if ext == ".docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                names = set(z.namelist())
+                if "word/document.xml" not in names or "[Content_Types].xml" not in names:
+                    return "ce fichier n'est pas un vrai document Word (.docx)"
+                if sum(i.file_size for i in z.infolist()) > MAX_DOCX_XML:
+                    return "document Word anormalement volumineux une fois décompressé"
+        except zipfile.BadZipFile:
+            return "ce fichier n'est pas un vrai document Word (.docx)"
+        return None
+    if ext in (".txt", ".md"):
+        if data.startswith(BINARY_SIGNATURES) or b"\x00" in data[:8192]:
+            return "ce fichier n'est pas un fichier texte"
+        return None
+    return "format non pris en charge"
 
 
 def storage_path(doc: Document) -> Path:

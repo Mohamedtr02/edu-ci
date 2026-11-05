@@ -8,7 +8,9 @@ import { errorText } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
 function LoginForm() {
-  const { login } = useAuth();
+  const { login, loginMfa } = useAuth();
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const router = useRouter();
   const params = useSearchParams();
   const [email, setEmail] = useState("");
@@ -21,7 +23,16 @@ function LoginForm() {
     setBusy(true);
     setError(null);
     try {
-      await login(email, password);
+      if (mfaToken) {
+        await loginMfa(mfaToken, code);
+      } else {
+        const res = await login(email, password);
+        if ("mfa_token" in res) {
+          setMfaToken(res.mfa_token);
+          setBusy(false);
+          return;
+        }
+      }
       const next = params.get("next");
       router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard");
     } catch (err) {
@@ -29,6 +40,18 @@ function LoginForm() {
       setBusy(false);
     }
   }
+
+  if (mfaToken)
+    return (
+      <form className="card stack auth-box" onSubmit={submit}>
+        <h1>Code de vérification</h1>
+        <p className="muted">Ouvre ton application d&apos;authentification et saisis le code à 6 chiffres affiché pour Edu-CI. Sans ton téléphone, utilise un de tes codes de secours.</p>
+        <ErrorBox message={error} />
+        <Field label="Code">{(id) => <input id={id} autoFocus inputMode="text" autoComplete="one-time-code" required minLength={6} maxLength={20} value={code} onChange={(e) => setCode(e.target.value)} />}</Field>
+        <button className="btn primary" disabled={busy}>{busy ? "Vérification…" : "Valider"}</button>
+        <button type="button" className="btn ghost" onClick={() => { setMfaToken(null); setCode(""); setError(null); }}>Retour</button>
+      </form>
+    );
 
   return (
     <form className="card stack auth-box" onSubmit={submit}>

@@ -7,7 +7,9 @@ import type { User } from "./types";
 interface AuthState {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<User>;
+  /** Renvoie l'utilisateur, ou le jeton de l'étape du code si la double authentification est active. */
+  login: (email: string, password: string) => Promise<User | { mfa_token: string }>;
+  loginMfa: (mfaToken: string, code: string) => Promise<User>;
   register: (data: { email: string; password: string; full_name: string; role: string; level?: string; serie?: string; subject_id?: number }) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -47,7 +49,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       refresh,
       async login(email, password) {
-        const res = await api<{ user: User }>("/auth/login", { body: { email, password } });
+        const res = await api<{ user?: User; mfa_required?: boolean; mfa_token?: string }>("/auth/login", { body: { email, password } });
+        if (res.mfa_required && res.mfa_token) return { mfa_token: res.mfa_token };
+        setUser(res.user!);
+        return res.user!;
+      },
+      async loginMfa(mfaToken, code) {
+        const res = await api<{ user: User }>("/auth/login/mfa", { body: { mfa_token: mfaToken, code } });
         setUser(res.user);
         return res.user;
       },

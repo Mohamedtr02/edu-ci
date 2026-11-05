@@ -26,7 +26,7 @@ def _status(u: User) -> str:
 
 def _row(u: User) -> dict:
     return {"id": u.id, "email": u.email, "username": u.username, "full_name": u.full_name, "role": u.role, "level": u.level,
-            "email_verified": u.email_verified, "status": _status(u), "status_reason": u.status_reason,
+            "email_verified": u.email_verified, "mfa_enabled": u.mfa_enabled, "status": _status(u), "status_reason": u.status_reason,
             "deletion_scheduled_at": u.deletion_scheduled_at.isoformat() if u.deletion_scheduled_at else None,
             "created_at": u.created_at.isoformat()}
 
@@ -131,6 +131,20 @@ def change_email(user_id: int, data: AdminEmailIn, background: BackgroundTasks, 
     audit.record(db, admin, "account.email_change_sent", u, data.reason, new_email=new_email)
     db.commit()
     return {"detail": f"Lien de confirmation envoyé à {new_email}."}
+
+
+@router.post("/accounts/{user_id}/reset-2fa")
+def reset_mfa(user_id: int, data: ReasonIn, admin: User = Depends(admin_only), db: Session = Depends(get_db)):
+    """Téléphone et codes de secours perdus : après vérification de l'identité, la personne la réactivera à sa connexion."""
+    from app.api.v1.mfa import clear
+
+    u = _target(db, user_id, admin)
+    if not u.mfa_enabled:
+        raise HTTPException(status_code=409, detail="La double authentification n'est pas active sur ce compte.")
+    clear(u)
+    audit.record(db, admin, "mfa.reset_by_admin", u, data.reason)
+    db.commit()
+    return _row(u)
 
 
 class LinkRemoveIn(ReasonIn):

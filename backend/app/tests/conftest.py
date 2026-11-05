@@ -7,6 +7,8 @@ os.environ["ENVIRONMENT"] = "test"
 # Les tests ne dépendent pas du backend/.env local : pas de service de compilation, stockage en base.
 os.environ["COMPILER_URL"] = ""
 os.environ["STORAGE_BACKEND"] = "db"
+# Les tests de la double authentification la réactivent eux-mêmes.
+os.environ["REQUIRE_ADMIN_MFA"] = "false"
 
 import itertools
 

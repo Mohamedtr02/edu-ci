@@ -22,6 +22,11 @@ const ACTION: Record<string, string> = {
   "link.removed_by_parent": "Le parent a retiré son accès",
   "child.created": "Compte enfant créé",
   "child.password_reset": "Mot de passe enfant changé par le parent",
+  "mfa.enabled": "Double authentification activée",
+  "mfa.disabled": "Double authentification désactivée",
+  "mfa.reset_by_admin": "Double authentification réinitialisée (administration)",
+  "mfa.recovery_code_used": "Code de secours utilisé",
+  "mfa.recovery_regenerated": "Nouveaux codes de secours",
 };
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "");
 
@@ -34,7 +39,7 @@ function StatusBadge({ status }: { status: string }) {
 /** Fiche d'un compte : dépendances, historique, actions avec motif obligatoire. */
 function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
   const { data: u, error, reload } = useApi<any>(`/admin/accounts/${id}`);
-  const [mode, setMode] = useState<"" | "suspend" | "reactivate" | "delete" | "email">("");
+  const [mode, setMode] = useState<"" | "suspend" | "reactivate" | "delete" | "email" | "reset-2fa">("");
   const [reason, setReason] = useState("");
   const [confirm, setConfirm] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -69,7 +74,7 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
         <div className="stack">
           <div>
             <div className="muted">{u.email ?? <>Identifiant : {u.username}</>}</div>
-            <div className="small">{ROLE[u.role]} · créé le {date(u.created_at)} · <StatusBadge status={u.status} /></div>
+            <div className="small">{ROLE[u.role]} · créé le {date(u.created_at)} · <StatusBadge status={u.status} />{u.mfa_enabled && <> · <Badge kind="ok">Double authentification</Badge></>}</div>
             {u.status_reason && <div className="small">Motif : {u.status_reason}</div>}
             {u.deletion_scheduled_at && <div className="small">Suppression définitive le {date(u.deletion_scheduled_at)}</div>}
           </div>
@@ -96,6 +101,7 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
               )}
               {u.status !== "deletion_scheduled" && <button className="btn sm danger" onClick={() => setMode("delete")}>Supprimer…</button>}
               <button className="btn sm" onClick={() => setMode("email")}>Nouvelle adresse e-mail…</button>
+              {u.mfa_enabled && <button className="btn sm" onClick={() => setMode("reset-2fa")}>Réinitialiser la double authentification…</button>}
             </div>
           )}
           {mode && (
@@ -104,6 +110,9 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
                 <Notice kind="error">
                   Le compte est bloqué tout de suite et supprimé dans {u.deletion_days} jours (récupérable d&apos;ici là). Élèves et parents sont effacés ; enseignants et administrateurs sont anonymisés.
                 </Notice>
+              )}
+              {mode === "reset-2fa" && (
+                <p className="muted small">Téléphone et codes de secours perdus : vérifie d&apos;abord l&apos;identité de la personne. Elle pourra ensuite se connecter avec son seul mot de passe et réactiver la protection.</p>
               )}
               {mode === "email" && (
                 <>

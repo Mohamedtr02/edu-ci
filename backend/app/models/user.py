@@ -34,10 +34,20 @@ class User(Base):
     # Suppression différée : le compte est bloqué, puis effacé à cette date (récupérable jusque-là).
     deletion_scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Double authentification (TOTP) : secret chiffré, date d'activation, dernier pas utilisé (anti-rejeu),
+    # empreintes SHA-256 des codes de secours restants.
+    totp_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    totp_enabled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    totp_recovery: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     @property
     def email_verified(self) -> bool:
         return self.email_verified_at is not None
+
+    @property
+    def mfa_enabled(self) -> bool:
+        return self.totp_enabled_at is not None
 
 
 class AccountToken(Base):

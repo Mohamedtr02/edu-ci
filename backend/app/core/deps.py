@@ -2,6 +2,7 @@ import jwt
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import COOKIE_NAME, decode_access_token
 from app.db.session import get_db
 from app.models import User
@@ -18,6 +19,8 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise HTTPException(status_code=401, detail="Connexion requise.")
     try:
         payload = decode_access_token(token)
+        if payload.get("purpose"):  # jeton intermédiaire (étape du code de double authentification) : pas une session
+            raise KeyError("purpose")
         user_id = int(payload["sub"])
         token_version = int(payload.get("tv", 0))
     except (jwt.PyJWTError, KeyError, ValueError):
@@ -37,10 +40,16 @@ def require_verified(user: User = Depends(get_current_user)) -> User:
     return user
 
 
+MFA_REQUIRED = ("Double authentification obligatoire pour les administrateurs : active-la dans « Mon compte » "
+                "avant d'utiliser l'administration.")
+
+
 def require_roles(*roles: str):
     def dependency(user: User = Depends(get_current_user)) -> User:
         if user.role not in roles:
             raise HTTPException(status_code=403, detail="Action non autorisée pour ce profil.")
+        if user.role == "admin" and settings.require_admin_mfa and not user.mfa_enabled:
+            raise HTTPException(status_code=403, detail=MFA_REQUIRED)
         return user
 
     return dependency

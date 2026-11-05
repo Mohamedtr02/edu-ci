@@ -11,7 +11,7 @@ from app.db.session import get_db
 from app.models import Course, Document, Lesson, Subject, User
 from app.services.ai_authoring import MAX_EXERCISES, TYPES, Draft, document_to_lesson, generate_exercises
 from app.services.ai_providers import ProviderError
-from app.services.documents import ALLOWED, ExtractionError, extract_pages, file_bytes
+from app.services.documents import ALLOWED, ExtractionError, extract_pages, file_bytes, real_document_type
 from app.services.lessons import draft_source, require_edit
 
 router = APIRouter(tags=["rédaction assistée"])
@@ -68,6 +68,8 @@ async def ai_import_document(
         data = await file.read(MAX_IMPORT_BYTES + 1)
         if len(data) > MAX_IMPORT_BYTES:
             raise HTTPException(status_code=413, detail="Fichier trop volumineux (20 Mo au plus).")
+        if problem := real_document_type(ext, data):
+            raise HTTPException(status_code=422, detail=f"Fichier refusé : {problem}.")
         title = Path(file.filename or "document").stem
     elif document_id is not None:
         if user.role != "admin":

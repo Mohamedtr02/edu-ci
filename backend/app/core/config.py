@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     support_email: str | None = None  # boîte qui reçoit les demandes d'assistance (défaut : smtp_from)
     # Adresse publique du site : sert à construire les liens envoyés par e-mail.
     app_url: str = "http://localhost:3000"
+    # Double authentification obligatoire pour les administrateurs (désactivable en développement).
+    require_admin_mfa: bool = True
     email_verify_hours: int = 48
     password_reset_minutes: int = 60
 
