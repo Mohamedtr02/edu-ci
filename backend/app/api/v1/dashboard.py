@@ -18,7 +18,7 @@ from app.models import (
     Subject,
     User,
 )
-from app.services.access import accepted_children_ids, resolve_student, teacher_class_ids, teacher_subject_in_class
+from app.services.access import accepted_children_ids, resolve_student, student_class_ids, teacher_class_ids, teacher_subject_in_class
 from app.services.progress import student_progress, upcoming_assignments_for
 from app.services.revision import recommendations
 
@@ -67,7 +67,7 @@ def dashboard_student(student: User = Depends(require_roles("student")), db: Ses
         .where(AssignmentPreparation.student_id == student.id, AssignmentPreparation.status == "pending", AssignmentPreparation.scheduled_date <= today() + timedelta(days=3))
         .order_by(AssignmentPreparation.scheduled_date)
     ).all()
-    class_ids = list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == student.id)))
+    class_ids = student_class_ids(db, student.id)
     assignments = upcoming_assignments_for(db, class_ids, days=21)[:6]
 
     exam_name = LEVEL_EXAMS.get(student.level or "")
@@ -100,7 +100,7 @@ def dashboard_parent(parent: User = Depends(require_roles("parent")), db: Sessio
     for cid in accepted_children_ids(db, parent.id):
         child = db.get(User, cid)
         prog = student_progress(db, child)
-        class_ids = list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == cid)))
+        class_ids = student_class_ids(db, cid)
         rates = [s["success_rate"] for s in prog["subjects"] if s["success_rate"] is not None]
         children.append(
             {

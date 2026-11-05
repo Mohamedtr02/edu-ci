@@ -22,7 +22,9 @@ from app.models import (
 from app.services.access import (
     accepted_parent_ids,
     class_student_ids,
+    is_class_member,
     resolve_student,
+    student_class_ids,
     teacher_subject_in_class,
 )
 from app.services.notifications import notify
@@ -167,7 +169,7 @@ def list_assignments(
             q = q.where(Assignment.teacher_id == user.id)
         return [_out(db, a) for a in db.scalars(q)]
     student = resolve_student(db, user, student_id)
-    class_ids = list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == student.id)))
+    class_ids = student_class_ids(db, student.id)
     if not class_ids:
         return []
     return [_out(db, a, student.id) for a in db.scalars(q.where(Assignment.class_id.in_(class_ids)))]
@@ -200,7 +202,7 @@ def get_assignment(assignment_id: int, student_id: int | None = None, user: User
             students.append({"id": sid, "full_name": name, "prep_done": sum(1 for p in preps if p.status == "done"), "prep_total": len(preps)})
         return {**_out(db, a), "changes": changes, "students": students}
     student = resolve_student(db, user, student_id)
-    if not db.scalar(select(ClassMembership.id).where(ClassMembership.class_id == a.class_id, ClassMembership.student_id == student.id)):
+    if not is_class_member(db, a.class_id, student.id):
         raise HTTPException(status_code=404, detail="Devoir introuvable.")
     preps = db.scalars(
         select(AssignmentPreparation)

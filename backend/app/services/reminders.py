@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import today, utcnow
-from app.models import Assignment, AssignmentPreparation, ClassMembership
+from app.models import Assignment, AssignmentPreparation, ClassMembership, SchoolClass
 from app.services.access import accepted_parent_ids
 from app.services.notifications import notify
 
@@ -24,7 +24,8 @@ def run_reminders(db: Session) -> dict:
             ClassMembership,
             (ClassMembership.class_id == Assignment.class_id) & (ClassMembership.student_id == AssignmentPreparation.student_id),
         )
-        .where(AssignmentPreparation.status == "pending", AssignmentPreparation.scheduled_date <= day, Assignment.due_at > now)
+        .join(SchoolClass, SchoolClass.id == Assignment.class_id)
+        .where(SchoolClass.deleted_at.is_(None), AssignmentPreparation.status == "pending", AssignmentPreparation.scheduled_date <= day, Assignment.due_at > now)
     ).all()
     for p in preps:
         overdue = p.scheduled_date < day
@@ -36,7 +37,7 @@ def run_reminders(db: Session) -> dict:
             )
 
     tomorrow_start = now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
-    for a in db.scalars(select(Assignment).where(Assignment.due_at >= tomorrow_start, Assignment.due_at < tomorrow_start + timedelta(days=1))):
+    for a in db.scalars(select(Assignment).join(SchoolClass, SchoolClass.id == Assignment.class_id).where(SchoolClass.deleted_at.is_(None), Assignment.due_at >= tomorrow_start, Assignment.due_at < tomorrow_start + timedelta(days=1))):
         students = list(db.scalars(select(ClassMembership.student_id).where(ClassMembership.class_id == a.class_id)))
         counts["assignments"] += notify(db, students, f"Demain : {a.title}", "Relis les consignes et ta fiche de révision.", link="/assignments", dedup_key=f"due:{a.id}:{day}")
     db.commit()

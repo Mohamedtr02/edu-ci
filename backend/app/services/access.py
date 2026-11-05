@@ -13,7 +13,9 @@ from app.models import (
     MockExamAttempt,
     MockExamQuestion,
     ParentStudentLink,
+    School,
     SchoolClass,
+    SchoolMember,
     User,
 )
 
@@ -44,11 +46,44 @@ def class_student_ids(db: Session, class_id: int) -> list[int]:
     return list(db.scalars(select(ClassMembership.student_id).where(ClassMembership.class_id == class_id)))
 
 
+# Une classe dans la corbeille ne compte plus nulle part (devoirs, évaluations, tuteur, droits) jusqu'à sa restauration.
+LIVE_CLASS = SchoolClass.deleted_at.is_(None)
+
+
+def student_class_ids(db: Session, student_id: int) -> list[int]:
+    return list(db.scalars(
+        select(ClassMembership.class_id).join(SchoolClass, SchoolClass.id == ClassMembership.class_id)
+        .where(ClassMembership.student_id == student_id, LIVE_CLASS)
+    ))
+
+
+def is_class_member(db: Session, class_id: int | None, student_id: int) -> bool:
+    return class_id in student_class_ids(db, student_id) if class_id else False
+
+
 def teacher_class_ids(db: Session, teacher_id: int) -> list[int]:
-    """Classes où l'enseignant intervient (dans sa matière) ou dont il est le créateur."""
-    ids = set(db.scalars(select(ClassTeacher.class_id).where(ClassTeacher.teacher_id == teacher_id)))
-    ids |= set(db.scalars(select(SchoolClass.id).where(SchoolClass.teacher_id == teacher_id)))
+    """Classes où l'enseignant intervient (dans sa matière) ou dont il est le créateur (hors corbeille)."""
+    ids = set(db.scalars(select(ClassTeacher.class_id).join(SchoolClass, SchoolClass.id == ClassTeacher.class_id)
+                         .where(ClassTeacher.teacher_id == teacher_id, LIVE_CLASS)))
+    ids |= set(db.scalars(select(SchoolClass.id).where(SchoolClass.teacher_id == teacher_id, LIVE_CLASS)))
     return sorted(ids)
+
+
+def school_admin_school_ids(db: Session, user_id: int) -> list[int]:
+    """Établissements actifs dont l'utilisateur est administrateur (membre validé)."""
+    return list(db.scalars(
+        select(SchoolMember.school_id).join(School, School.id == SchoolMember.school_id)
+        .where(SchoolMember.user_id == user_id, SchoolMember.role == "admin", SchoolMember.status == "active",
+               School.status == "active", School.deleted_at.is_(None))
+    ))
+
+
+def school_admin_class_ids(db: Session, user_id: int) -> list[int]:
+    """Classes rattachées (et acceptées) aux établissements que l'utilisateur administre."""
+    schools = school_admin_school_ids(db, user_id)
+    if not schools:
+        return []
+    return list(db.scalars(select(SchoolClass.id).where(SchoolClass.school_id.in_(schools), SchoolClass.school_status == "approved", LIVE_CLASS)))
 
 
 def teacher_subject_in_class(db: Session, teacher_id: int, class_id: int) -> int | None:

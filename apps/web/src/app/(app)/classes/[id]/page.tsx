@@ -19,7 +19,7 @@ export default function ClassDetail() {
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (!data || !user) return null;
   const c: SchoolClass = data.class;
-  const manager = user.role === "admin" || c.owner_id === user.id;
+  const manager = !!c.can_manage;
   return (
     <>
       <PageHead

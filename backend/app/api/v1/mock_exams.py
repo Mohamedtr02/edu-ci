@@ -28,7 +28,7 @@ from app.models import (
     Subject,
     User,
 )
-from app.services.access import EXAM_GRACE_SECONDS, accepted_parent_ids, can_view_student, class_student_ids, teacher_subject_in_class
+from app.services.access import EXAM_GRACE_SECONDS, is_class_member, student_class_ids, accepted_parent_ids, can_view_student, class_student_ids, teacher_subject_in_class
 from app.services.evaluations import (
     CORRECTIONS_VISIBILITY,
     KINDS,
@@ -93,7 +93,7 @@ def _can_access_exam(db: Session, user: User, exam: MockExam) -> bool:
     if exam.creator_id == user.id or user.role == "admin":
         return True
     if user.role == "student" and exam.class_id:
-        return bool(db.scalar(select(ClassMembership.id).where(ClassMembership.class_id == exam.class_id, ClassMembership.student_id == user.id)))
+        return is_class_member(db, exam.class_id, user.id)
     return False
 
 
@@ -244,7 +244,7 @@ def create_mock_exam(data: MockExamIn, user: User = Depends(require_roles("stude
 @router.get("/mock-exams")
 def list_mock_exams(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role == "student":
-        class_ids = list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == user.id)))
+        class_ids = student_class_ids(db, user.id)
         q = select(MockExam).where((MockExam.creator_id == user.id) | (MockExam.class_id.in_(class_ids or [0])))
     elif user.role == "teacher":
         q = select(MockExam).where(MockExam.creator_id == user.id)

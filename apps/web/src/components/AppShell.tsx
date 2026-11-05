@@ -34,6 +34,7 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
   teacher: [
     { href: "/dashboard", label: "Tableau de bord" },
     { href: "/classes", label: "Classes" },
+    { href: "/school", label: "Mon établissement" },
     { href: "/assignments", label: "Devoirs" },
     { href: "/library", label: "Bibliothèque & éditeur" },
     { href: "/bank", label: "Banque d'exercices" },
@@ -44,6 +45,7 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
   admin: [
     { href: "/dashboard", label: "Administration" },
     { href: "/admin/accounts", label: "Comptes & demandes" },
+    { href: "/admin/schools", label: "Établissements" },
     { href: "/library", label: "Bibliothèque & éditeur LaTeX" },
     { href: "/bank", label: "Banque d'exercices & indices" },
     { href: "/admin/documents", label: "Documents pédagogiques" },

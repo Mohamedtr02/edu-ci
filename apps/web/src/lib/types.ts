@@ -135,6 +135,9 @@ export interface SchoolClass {
   teacher_code?: string;
   is_owner?: boolean;
   my_subject_id?: number | null;
+  can_manage?: boolean;
+  /** Établissement de rattachement : « pending » tant que son administrateur n'a pas accepté. */
+  school?: { id: number; name: string; status: "pending" | "approved" } | null;
 }
 
 /** Source citée par le tuteur : leçon (avec lien) ou document déposé. */

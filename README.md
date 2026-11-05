@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         207 tests (pytest)
+  tests/         213 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -325,6 +325,17 @@ Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indi
 - **Suppression par l'utilisateur** : *Mon compte → Supprimer mon compte*, avec le même délai de 30 jours. Les parents d'un élève sont prévenus. Le dernier administrateur actif ne peut pas partir.
 - **Adresse perdue** : après vérification de l'identité, l'administration envoie un lien de confirmation vers la nouvelle adresse. L'adresse ne change qu'une fois ce lien ouvert.
 - **Journal d'audit** (table `audit_logs`) : chaque opération sensible est tracée (qui, quoi, quel compte, motif). Le nom et l'adresse du compte y restent lisibles même après sa suppression.
+
+## Établissements
+
+- **Inscription** : un enseignant inscrit son établissement (*Mon établissement*). L'administration Edu-CI le vérifie, par exemple par un appel au numéro de l'établissement, puis l'active dans *Administration → Établissements*. Le demandeur en devient l'administrateur.
+- **Enseignants** : ils demandent à rejoindre avec le code de l'établissement, et un administrateur de l'établissement valide chaque demande. Un code divulgué se remplace : l'ancien cesse de fonctionner.
+- **Classes** : les classes existantes restent indépendantes. Le professeur principal, s'il est membre de l'établissement, peut y rattacher sa classe avec l'accord de l'administrateur de l'établissement. La détacher ne fait rien perdre.
+- **Élèves** : rien ne change. Rejoindre une classe rattachée avec son code inscrit l'élève dans l'établissement.
+- **Administrateur d'établissement** : il voit les classes, les enseignants, les effectifs et les résultats de chaque classe (toutes matières). Il ne voit pas le suivi individuel détaillé, ni le tuteur IA, ni les informations familiales. Il n'a jamais accès à un autre établissement.
+- **Corbeille (30 jours)** :
+  - Une classe supprimée disparaît partout (devoirs, évaluations, tuteur, rappels), mais elle est restaurable avec ses élèves et ses devoirs. Ensuite, elle est effacée.
+  - Un établissement suspendu ou supprimé perd sa gestion, mais ses classes continuent de fonctionner. À l'effacement définitif, elles redeviennent indépendantes : **aucun compte ni aucune classe n'est supprimé avec un établissement**.
 
 ## Sécurité
 

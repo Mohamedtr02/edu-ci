@@ -23,6 +23,7 @@ from app.models import (
     MockExam,
     Notification,
     ParentStudentLink,
+    School,
     SchoolClass,
     User,
 )
@@ -92,13 +93,13 @@ def _blocking_references(db: Session, user_id: int) -> bool:
     return False
 
 
-def _clear_optional_references(db: Session, user_id: int) -> None:
-    """Auteur, créateur, vérificateur… : mis à vide (ces colonnes n'ont pas de règle de suppression en base)."""
-    users = User.__table__
+def _clear_optional_references(db: Session, user_id: int, target=None) -> None:
+    """Références facultatives sans règle de suppression en base (auteur, créateur, classe d'une évaluation…) : mises à vide."""
+    target = User.__table__ if target is None else target
     for table in Base.metadata.sorted_tables:
         for col in table.columns:
             for fk in col.foreign_keys:
-                if fk.column.table is users and fk.ondelete is None and col.nullable and table is not users:
+                if fk.column.table is target and fk.ondelete is None and col.nullable and table is not target:
                     db.execute(update(table).where(col == user_id).values({col.name: None}))
 
 
@@ -132,13 +133,33 @@ def purge(db: Session, user: User) -> str:
     return mode
 
 
+def purge_trash(db: Session) -> int:
+    """Classes et établissements restés 30 jours dans la corbeille. Un établissement effacé ne supprime ni ses classes
+    (redevenues indépendantes) ni les comptes ; une classe effacée emporte ses inscriptions et ses devoirs."""
+    limit = utcnow() - timedelta(days=DELETION_DAYS)
+    n = 0
+    for s in db.scalars(select(School).where(School.deleted_at.is_not(None), School.deleted_at <= limit)).all():
+        db.execute(update(SchoolClass).where(SchoolClass.school_id == s.id).values(school_id=None, school_status=None))
+        audit.record(db, None, "school.purged", None, "Fin du délai de récupération", target_label=f"Établissement {s.name} ({s.city})")
+        db.delete(s)
+        n += 1
+    for c in db.scalars(select(SchoolClass).where(SchoolClass.deleted_at.is_not(None), SchoolClass.deleted_at <= limit)).all():
+        _clear_optional_references(db, c.id, SchoolClass.__table__)
+        audit.record(db, None, "class.purged", None, "Fin du délai de récupération", target_label=f"Classe {c.name} (n°{c.id})")
+        db.execute(delete(SchoolClass).where(SchoolClass.id == c.id))  # inscriptions, devoirs… supprimés en cascade par la base
+        n += 1
+    return n
+
+
 def purge_due(db: Session) -> int:
-    """Comptes dont le délai de récupération est écoulé. Appelé au démarrage et à l'ouverture de l'administration."""
+    """Comptes, classes et établissements dont le délai de récupération est écoulé.
+    Appelé au démarrage et à l'ouverture de l'administration."""
     due = list(db.scalars(select(User).where(User.deletion_scheduled_at.is_not(None), User.deletion_scheduled_at <= utcnow(),
                                              User.deleted_at.is_(None))))
     for user in due:
         purge(db, user)
-    if due:
+    trashed = purge_trash(db)
+    if due or trashed:
         db.commit()
-        log.warning("%d compte(s) supprimé(s) à la fin du délai de récupération", len(due))
-    return len(due)
+        log.warning("Fin du délai de récupération : %d compte(s), %d classe(s) ou établissement(s) effacé(s)", len(due), trashed)
+    return len(due) + trashed

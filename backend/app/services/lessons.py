@@ -26,7 +26,7 @@ from app.models import (
     Subject,
     User,
 )
-from app.services.access import teacher_class_ids
+from app.services.access import student_class_ids, teacher_class_ids
 from app.services.latex_lesson import iter_blocks, legacy_to_latex, parse_lesson, search_text, source_hash, template
 
 
@@ -248,10 +248,6 @@ def reveal_corrections(blocks: list, full: list, unlocked: set[int]) -> list:
         else:
             out.append(b)
     return out
-
-
-def student_class_ids(db: Session, student_id: int) -> list[int]:
-    return list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == student_id)))
 
 
 def visible_version(db: Session, user: User, lesson: Lesson) -> LessonVersion | None:

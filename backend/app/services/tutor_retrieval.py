@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.services.access import student_class_ids
 from app.core.constants import LEVELS
 from app.models import ClassMembership, Course, LatexBuild, Lesson, LessonAsset, LessonVersion, Publication, Subject, User
 from app.services.latex_lesson import figure_summary, iter_blocks
@@ -83,7 +84,7 @@ class _Candidate:
 
 def candidate_lessons(db: Session, student: User, subject_id: int | None) -> list[_Candidate]:
     """Leçons accessibles à l'élève : publiées à ses classes (prioritaires), puis bibliothèque de son niveau et de sa série."""
-    class_ids = list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == student.id)))
+    class_ids = student_class_ids(db, student.id)
     out: list[_Candidate] = []
     superseded: set[int] = set()
     if class_ids:

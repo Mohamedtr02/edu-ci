@@ -26,7 +26,7 @@ from app.models import (
     Subject,
     User,
 )
-from app.services.access import teacher_class_ids, teacher_subject_in_class
+from app.services.access import student_class_ids, teacher_class_ids, teacher_subject_in_class
 from app.services import blob_storage
 from app.services.figure_preview import request_figures, run_figures
 from app.services.latex_build import build_out, compiler_enabled, figure_preamble, request_build, run_build
@@ -620,7 +620,7 @@ def unpublish(publication_id: int, user: User = Depends(require_roles("teacher",
 @router.get("/my-lessons")
 def my_lessons(user: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
     """Leçons publiées par les enseignants des classes de l'élève."""
-    class_ids = list(db.scalars(select(ClassMembership.class_id).where(ClassMembership.student_id == user.id)))
+    class_ids = student_class_ids(db, user.id)
     rows = db.execute(
         select(Publication, Lesson, Course, User)
         .join(Lesson, Lesson.id == Publication.lesson_id)
