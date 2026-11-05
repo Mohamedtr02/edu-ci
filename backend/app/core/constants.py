@@ -22,7 +22,7 @@ def level_label(level: str | None, serie: str | None = None) -> str:
 
 
 SELF_REGISTER_ROLES = ("student", "parent", "teacher")
-ALL_ROLES = ("student", "parent", "teacher", "admin")
+ALL_ROLES = ("student", "parent", "teacher", "school_admin", "admin")
 
 # Contraintes de planning : « available » = créneau où l'élève peut travailler,
 # les autres types sont des plages occupées.

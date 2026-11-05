@@ -12,6 +12,7 @@ const ROLES = [
   ["Élève", "Cours, exercices, planning, devoirs, examens blancs, progression."],
   ["Parent", "Résultats, planning et créneaux de travail imposés, objectifs hebdomadaires."],
   ["Enseignant", "Classes, devoirs avec préparation obligatoire, examens blancs, résultats collectifs."],
+  ["Établissement", "Classes et enseignants, comptes élèves, codes pour les parents, statistiques de l'établissement."],
 ];
 
 export default function Home() {
@@ -39,7 +40,7 @@ export default function Home() {
       </section>
       <section className="mt" aria-label="Profils">
         <h2>Un espace pour chaque profil</h2>
-        <div className="grid cols-3">
+        <div className="grid cols-2">
           {ROLES.map(([t, d]) => (
             <article className="card soft" key={t}>
               <h3>{t}</h3>
@@ -47,6 +48,7 @@ export default function Home() {
             </article>
           ))}
         </div>
+        <p className="mt"><Link href="/inscrire-etablissement">Vous dirigez un établissement ? Inscrivez-le sur Edu-CI →</Link></p>
       </section>
       <section className="card mt">
         <h2>Pensé pour la réalité du terrain</h2>

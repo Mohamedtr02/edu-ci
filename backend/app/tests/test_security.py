@@ -15,6 +15,7 @@ PUBLIC = {
     "/api/v1/health", "/api/v1/meta", "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout",
     "/api/v1/auth/login/mfa", "/api/v1/auth/verify-email", "/api/v1/auth/forgot-password", "/api/v1/auth/reset-password",
     "/api/v1/support", "GET /api/v1/health/db", "GET /api/v1/official-exams",  # santé de la base, calendrier public des examens
+    "POST /api/v1/schools/register",  # formulaire public « Inscrire mon établissement »
 }
 
 

@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         213 tests (pytest)
+  tests/         217 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -328,11 +328,17 @@ Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indi
 
 ## Établissements
 
-- **Inscription** : un enseignant inscrit son établissement (*Mon établissement*). L'administration Edu-CI le vérifie, par exemple par un appel au numéro de l'établissement, puis l'active dans *Administration → Établissements*. Le demandeur en devient l'administrateur.
+- **Inscription** : la direction (proviseur, directeur, secrétariat) remplit le formulaire public *Inscrire mon établissement* (`/inscrire-etablissement`), qui crée un compte **administrateur d'établissement** (profil distinct, sans matière) ; un enseignant peut aussi inscrire son établissement depuis *Mon établissement*. L'administration Edu-CI vérifie la demande (adresse confirmée, appel au numéro de l'établissement), puis l'active dans *Administration → Établissements*. Le demandeur en devient l'administrateur.
 - **Enseignants** : ils demandent à rejoindre avec le code de l'établissement, et un administrateur de l'établissement valide chaque demande. Un code divulgué se remplace : l'ancien cesse de fonctionner.
 - **Classes** : les classes existantes restent indépendantes. Le professeur principal, s'il est membre de l'établissement, peut y rattacher sa classe avec l'accord de l'administrateur de l'établissement. La détacher ne fait rien perdre.
 - **Élèves** : rien ne change. Rejoindre une classe rattachée avec son code inscrit l'élève dans l'établissement.
-- **Administrateur d'établissement** : il voit les classes, les enseignants, les effectifs et les résultats de chaque classe (toutes matières). Il ne voit pas le suivi individuel détaillé, ni le tuteur IA, ni les informations familiales. Il n'a jamais accès à un autre établissement.
+- **Gestion par l'administrateur d'établissement** (*Mon établissement*) :
+  - statistiques : effectifs, élèves actifs sur 7 jours, réussite par classe et par matière, moyenne aux évaluations ;
+  - classes : il les crée et les confie à un enseignant membre (professeur principal), qu'il peut changer ;
+  - élèves : comptes créés par liste (identifiant + mot de passe, fiche à imprimer ; les mots de passe ne sont affichés qu'une fois), changement de classe, retrait, nouveau mot de passe pour un compte de l'établissement sans adresse e-mail ;
+  - parents : code parent par élève, à usage unique, valable 30 jours (seule l'empreinte est enregistrée). Le parent le saisit dans *Mes enfants* et l'association est créée ; l'établissement ne voit pas le compte du parent.
+  - Un enseignant peut toujours être nommé co-administrateur.
+- **Ce que voit l'administrateur d'établissement** : les classes, les enseignants, les effectifs et les résultats de chaque classe (toutes matières). Il ne voit pas le suivi individuel détaillé, ni le tuteur IA, ni les informations familiales. Il n'a jamais accès à un autre établissement.
 - **Corbeille (30 jours)** :
   - Une classe supprimée disparaît partout (devoirs, évaluations, tuteur, rappels), mais elle est restaurable avec ses élèves et ses devoirs. Ensuite, elle est effacée.
   - Un établissement suspendu ou supprimé perd sa gestion, mais ses classes continuent de fonctionner. À l'effacement définitif, elles redeviennent indépendantes : **aucun compte ni aucune classe n'est supprimé avec un établissement**.

@@ -16,7 +16,7 @@ class User(Base):
     username: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(120))
-    # MVP : un seul rôle par compte (student, parent, teacher, admin).
+    # Un seul rôle par compte : student, parent, teacher, school_admin (administrateur d'établissement), admin (Edu-CI).
     role: Mapped[str] = mapped_column(String(20), index=True)
     level: Mapped[str | None] = mapped_column(String(10), nullable=True)
     serie: Mapped[str | None] = mapped_column(String(4), nullable=True)  # lycée : A, C, A1, A2, D
@@ -29,6 +29,10 @@ class User(Base):
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Parent qui a créé le compte enfant : il peut en changer le mot de passe tant que l'enfant n'a pas d'adresse e-mail.
     managed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Établissement qui a créé le compte élève : son administrateur en change le mot de passe tant que l'élève n'a pas d'adresse.
+    # use_alter : users et schools se référencent mutuellement (cycle résolu à la création des tables).
+    managed_by_school_id: Mapped[int | None] = mapped_column(
+        ForeignKey("schools.id", ondelete="SET NULL", use_alter=True, name="fk_users_managed_by_school_id"), nullable=True)
     # Motif de la dernière suspension (affiché à l'administrateur).
     status_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Suppression différée : le compte est bloqué, puis effacé à cette date (récupérable jusque-là).

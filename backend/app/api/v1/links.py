@@ -2,19 +2,20 @@ import re
 import secrets
 import unicodedata
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth import check_serie
+from app.core import ratelimit
 from app.core.config import settings
 from app.core.constants import LEVELS
 from app.core.deps import get_current_user, require_roles, require_verified
 from app.core.security import hash_password
 from app.core.time import utcnow
 from app.db.session import get_db
-from app.models import LinkRemovalRequest, ParentStudentLink, User
+from app.models import LinkRemovalRequest, ParentInvite, ParentStudentLink, School, User
 from app.services import audit
 from app.services.mailer import link as site_link
 from app.services.mailer import send_safely
@@ -55,6 +56,37 @@ def request_link(data: LinkRequest, parent: User = Depends(require_roles("parent
             )
             db.commit()
     return {"detail": "Si un compte élève existe avec cette adresse ou cet identifiant, il recevra ta demande."}
+
+
+class InviteCodeIn(BaseModel):
+    code: str = Field(min_length=10, max_length=20)
+
+
+@router.post("/invite-code")
+def redeem_invite(data: InviteCodeIn, request: Request, parent: User = Depends(require_roles("parent")),
+                  _v: User = Depends(require_verified), db: Session = Depends(get_db)):
+    """Code remis par l'établissement de l'enfant : l'association est créée et acceptée d'office (l'établissement a vérifié la famille)."""
+    from app.api.v1.schools import invite_hash
+
+    ratelimit.hit(f"invite:{parent.id}", 10, 3600, "Trop d'essais. Réessaie dans une heure.")
+    ratelimit.hit(f"invite-ip:{ratelimit.client_ip(request)}", 30, 3600, "Trop d'essais. Réessaie dans une heure.")
+    inv = db.scalar(select(ParentInvite).where(ParentInvite.code_hash == invite_hash(data.code)))
+    school = db.get(School, inv.school_id) if inv else None
+    student = db.get(User, inv.student_id) if inv else None
+    if (inv is None or inv.used_at is not None or inv.expires_at < utcnow() or school is None or school.status != "active"
+            or school.deleted_at is not None or student is None or not student.is_active):
+        raise HTTPException(status_code=400, detail="Code invalide, expiré ou déjà utilisé. Demande un nouveau code à l'établissement.")
+    inv.used_at, inv.used_by = utcnow(), parent.id
+    link = db.scalar(select(ParentStudentLink).where(ParentStudentLink.parent_id == parent.id, ParentStudentLink.student_id == student.id))
+    if link is None:
+        db.add(ParentStudentLink(parent_id=parent.id, student_id=student.id, status="accepted"))
+    else:
+        link.status = "accepted"
+    audit.record(db, parent, "link.created_by_school_code", student, "", school_id=school.id, parent=audit.label(parent))
+    notify(db, [student.id], "Parent associé", f"{parent.full_name} suit maintenant ta progression (code remis par {school.name}).",
+           link="/family")
+    db.commit()
+    return {"detail": f"Tu es maintenant associé(e) à {student.full_name}.", "student_id": student.id}
 
 
 @router.get("")

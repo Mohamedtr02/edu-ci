@@ -58,7 +58,7 @@ def dependencies(db: Session, user: User) -> dict:
     if out["classes_created"]:
         warnings.append(f"{out['classes_created']} classe(s) créée(s) : elles restent accessibles aux élèves et aux collègues, "
                         "le compte sera anonymisé et non effacé.")
-    if user.role in ("teacher", "admin"):
+    if user.role in ("teacher", "school_admin", "admin"):
         warnings.append("Compte enseignant ou administrateur : il sera anonymisé (nom et adresse effacés) pour garder les "
                         "classes, devoirs et cours qui servent à d'autres.")
     out["warnings"] = warnings
@@ -121,7 +121,7 @@ def purge(db: Session, user: User) -> str:
     """Efface (élève, parent) ou anonymise (enseignant, administrateur, ou compte encore référencé)."""
     target = audit.label(user)
     uid = user.id
-    if user.role in ("teacher", "admin") or _blocking_references(db, uid):
+    if user.role in ("teacher", "school_admin", "admin") or _blocking_references(db, uid):
         _anonymize(db, user)
         mode = "anonymized"
     else:

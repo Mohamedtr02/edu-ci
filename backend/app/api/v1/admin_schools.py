@@ -46,6 +46,8 @@ def _out(db: Session, s: School) -> dict:
         "id": s.id, "name": s.name, "city": s.city, "region": s.region, "contact_phone": s.contact_phone, "message": s.message,
         "status": s.status, "teacher_code": s.teacher_code, "decision_note": s.decision_note,
         "requested_by": audit.label(requester), "created_at": s.created_at.isoformat(),
+        "requester_role": requester.role if requester else None,
+        "requester_verified": bool(requester and requester.email_verified),
         "deleted_at": s.deleted_at.isoformat() if s.deleted_at else None,
         "purge_at": (s.deleted_at + timedelta(days=DELETION_DAYS)).isoformat() if s.deleted_at else None,
         "members": db.scalar(select(func.count(SchoolMember.id)).where(SchoolMember.school_id == s.id, SchoolMember.status == "active")),
@@ -78,6 +80,9 @@ def decide(school_id: int, data: DecisionIn, admin: User = Depends(admin_only), 
     s = _school(db, school_id)
     if s.status != "pending" or s.deleted_at:
         raise HTTPException(status_code=409, detail="Demande déjà traitée.")
+    requester = db.get(User, s.requested_by) if s.requested_by else None
+    if data.approve and requester is not None and not requester.email_verified:
+        raise HTTPException(status_code=409, detail="Le demandeur n'a pas encore confirmé son adresse e-mail.")
     s.status, s.decision_note, s.decided_at = ("active" if data.approve else "refused"), data.note.strip(), utcnow()
     if data.approve:
         s.teacher_code = _new_code(db)
@@ -142,11 +147,13 @@ def restore(school_id: int, data: ReasonIn, admin: User = Depends(admin_only), d
 
 @router.post("/{school_id}/admins")
 def add_admin(school_id: int, data: AdminIn, admin: User = Depends(admin_only), db: Session = Depends(get_db)):
-    """Nomme un administrateur d'établissement (compte enseignant existant), par exemple après le départ du précédent."""
+    """Nomme un administrateur d'établissement (compte enseignant ou d'administration d'établissement existant),
+    par exemple après le départ du précédent."""
     s = _school(db, school_id)
-    u = db.scalar(select(User).where(User.email == data.email.lower(), User.role == "teacher", User.is_active.is_(True)))
+    u = db.scalar(select(User).where(User.email == data.email.lower(), User.role.in_(("teacher", "school_admin")),
+                                     User.is_active.is_(True)))
     if u is None:
-        raise HTTPException(status_code=404, detail="Aucun compte enseignant actif avec cette adresse.")
+        raise HTTPException(status_code=404, detail="Aucun compte enseignant ou administrateur d'établissement actif avec cette adresse.")
     m = db.scalar(select(SchoolMember).where(SchoolMember.school_id == s.id, SchoolMember.user_id == u.id))
     if m is None:
         m = SchoolMember(school_id=s.id, user_id=u.id)

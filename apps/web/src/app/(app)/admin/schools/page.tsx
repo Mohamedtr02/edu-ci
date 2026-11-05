@@ -32,13 +32,17 @@ function ActionModal({ school, mode, onClose, onDone }: { school: any; mode: Mod
         {mode === "decide" && (
           <div className="small">
             <div>{school.city}{school.region && `, ${school.region}`} · téléphone : {school.contact_phone || "—"}</div>
-            <div>Demandé par : {school.requested_by}</div>
+            <div>
+              Demandé par : {school.requested_by}{" "}
+              <Badge>{school.requester_role === "school_admin" ? "Administrateur d'établissement" : "Enseignant"}</Badge>{" "}
+              {school.requester_verified ? <Badge kind="ok">adresse confirmée</Badge> : <Badge kind="warn">adresse non confirmée</Badge>}
+            </div>
             {school.message && <blockquote style={{ margin: "0.5rem 0" }}>{school.message}</blockquote>}
             <p className="muted">Vérifie que l&apos;établissement existe et que le demandeur y travaille (appel au numéro de l&apos;établissement, pas à celui du demandeur).</p>
           </div>
         )}
         {mode === "delete" && <p className="small">L&apos;établissement passe à la corbeille 30 jours (restaurable). Ses classes, enseignants et élèves ne sont jamais supprimés : à l&apos;effacement définitif, les classes redeviennent indépendantes.</p>}
-        {mode === "admins" && <Field label="Adresse e-mail d'un compte enseignant">{(id) => <input id={id} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>}
+        {mode === "admins" && <Field label="Adresse e-mail d'un compte enseignant ou administrateur d'établissement">{(id) => <input id={id} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>}
         <Field label={mode === "decide" ? "Note (envoyée au demandeur)" : "Motif (journal d'audit)"}>{(id) => <textarea id={id} rows={3} minLength={5} required value={text} onChange={(e) => setText(e.target.value)} />}</Field>
         {mode === "delete" && <Field label={`Pour confirmer, saisis le nom : ${school.name}`}>{(id) => <input id={id} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" />}</Field>}
         <div className="row">

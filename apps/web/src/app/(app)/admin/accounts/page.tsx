@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useAction, useApi } from "@/lib/hooks";
 
-const ROLE: Record<string, string> = { student: "Élève", parent: "Parent", teacher: "Enseignant", admin: "Administrateur" };
+const ROLE: Record<string, string> = { student: "Élève", parent: "Parent", teacher: "Enseignant", school_admin: "Administrateur d'établissement", admin: "Administrateur" };
 const ACTION: Record<string, string> = {
   "account.suspended": "Compte suspendu",
   "account.reactivated": "Compte réactivé",
@@ -35,6 +35,13 @@ const ACTION: Record<string, string> = {
   "school.member_removed": "Enseignant retiré de l'établissement",
   "school.member_role": "Rôle dans l'établissement modifié",
   "school.code_regenerated": "Nouveau code d'établissement",
+  "school.students_created": "Comptes élèves créés par l'établissement",
+  "school.student_moved": "Élève changé de classe",
+  "school.student_password_reset": "Mot de passe élève changé par l'établissement",
+  "school.parent_code_created": "Code parent créé",
+  "link.created_by_school_code": "Parent associé avec un code de l'établissement",
+  "class.created_by_school": "Classe créée par l'établissement",
+  "class.owner_changed": "Professeur principal changé",
   "class.trashed": "Classe mise à la corbeille",
   "class.restored": "Classe restaurée",
   "class.purged": "Classe effacée",

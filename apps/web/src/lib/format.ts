@@ -65,5 +65,6 @@ export const ROLE_LABEL: Record<string, string> = {
   student: "Élève",
   parent: "Parent",
   teacher: "Enseignant",
+  school_admin: "Administrateur d'établissement",
   admin: "Administrateur",
 };

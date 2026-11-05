@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import { Badge, Empty, ErrorBox, Loading, PageHead, Progress } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -11,7 +12,9 @@ import type { Subject } from "@/lib/types";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  if (!user) return null;
+  const router = useRouter();
+  useEffect(() => { if (user?.role === "school_admin") router.replace("/school"); }, [user, router]);
+  if (!user || user.role === "school_admin") return null;
   return (
     <>
       <PageHead title={`Bonjour ${user.full_name.split(" ")[0]} 👋`} subtitle={ROLE_LABEL[user.role]} />

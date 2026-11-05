@@ -123,21 +123,31 @@ def _teaching(db: Session, user: User, c: SchoolClass) -> bool:
     return user.role == "teacher" and c.id in teacher_class_ids(db, user.id)
 
 
-@router.post("", status_code=201)
-def create_class(data: ClassIn, teacher: User = Depends(require_roles("teacher")), db: Session = Depends(get_db)):
-    if data.level not in LEVELS:
+def check_level(level: str, serie: str | None) -> str | None:
+    if level not in LEVELS:
         raise HTTPException(status_code=422, detail="Niveau inconnu.")
-    if not teacher.subject_id:
-        raise HTTPException(status_code=422, detail="Renseigne d'abord la matière que tu enseignes dans ton profil.")
-    allowed = SERIES.get(data.level)
-    if allowed and data.serie not in allowed:
+    allowed = SERIES.get(level)
+    if allowed and serie not in allowed:
         raise HTTPException(status_code=422, detail=f"Choisis la série de la classe : {', '.join(allowed)}.")
-    serie = data.serie if allowed else None
-    c = SchoolClass(name=data.name.strip(), level=data.level, serie=serie, teacher_id=teacher.id, join_code=_new_code(db))
+    return serie if allowed else None
+
+
+def new_class(db: Session, data: ClassIn, owner: User) -> SchoolClass:
+    """Classe confiée à « owner » (professeur principal), qui y enseigne sa matière."""
+    if not owner.subject_id:
+        raise HTTPException(status_code=422, detail="Renseigne d'abord la matière que tu enseignes dans ton profil.")
+    serie = check_level(data.level, data.serie)
+    c = SchoolClass(name=data.name.strip(), level=data.level, serie=serie, teacher_id=owner.id, join_code=_new_code(db))
     db.add(c)
     db.flush()
     c.teacher_code = _new_code(db)
-    db.add(ClassTeacher(class_id=c.id, teacher_id=teacher.id, subject_id=teacher.subject_id))
+    db.add(ClassTeacher(class_id=c.id, teacher_id=owner.id, subject_id=owner.subject_id))
+    return c
+
+
+@router.post("", status_code=201)
+def create_class(data: ClassIn, teacher: User = Depends(require_roles("teacher")), db: Session = Depends(get_db)):
+    c = new_class(db, data, teacher)
     db.commit()
     return _class_out(db, c, user=teacher, staff=True)
 
@@ -146,6 +156,10 @@ def create_class(data: ClassIn, teacher: User = Depends(require_roles("teacher")
 def list_classes(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     if user.role == "teacher":
         ids = teacher_class_ids(db, user.id)
+        rows = db.scalars(select(SchoolClass).where(SchoolClass.id.in_(ids or [0])).order_by(SchoolClass.name))
+        return [_class_out(db, c, user=user, staff=True) for c in rows]
+    if user.role == "school_admin":
+        ids = school_admin_class_ids(db, user.id)
         rows = db.scalars(select(SchoolClass).where(SchoolClass.id.in_(ids or [0])).order_by(SchoolClass.name))
         return [_class_out(db, c, user=user, staff=True) for c in rows]
     if user.role == "admin":
@@ -202,10 +216,10 @@ def join_as_teacher(data: JoinIn, teacher: User = Depends(require_roles("teacher
 
 
 @router.delete("/{class_id}/teachers/{teacher_id}", status_code=204)
-def remove_teacher(class_id: int, teacher_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def remove_teacher(class_id: int, teacher_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     c = own_class(db, user, class_id)
     if teacher_id != user.id:
-        _require_owner(user, c)
+        _require_manager(db, user, c)
     if teacher_id == c.teacher_id:
         raise HTTPException(status_code=400, detail="Le professeur principal ne peut pas quitter sa propre classe.")
     ct = db.scalar(select(ClassTeacher).where(ClassTeacher.class_id == c.id, ClassTeacher.teacher_id == teacher_id))
@@ -221,7 +235,7 @@ TRASH_DAYS = 30
 
 
 @router.get("/trash")
-def trash(user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def trash(user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     """Classes supprimées encore récupérables : les miennes, celles de mes établissements, toutes pour l'admin Edu-CI."""
     q = select(SchoolClass).where(SchoolClass.deleted_at.is_not(None)).order_by(SchoolClass.deleted_at.desc())
     if user.role != "admin":
@@ -234,7 +248,7 @@ def trash(user: User = Depends(require_roles("teacher", "admin")), db: Session =
 
 
 @router.delete("/{class_id}", status_code=204)
-def delete_class(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def delete_class(class_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     """Mise à la corbeille : la classe disparaît pour tous, élèves et travaux compris, et reste restaurable 30 jours."""
     c = own_class(db, user, class_id)
     _require_manager(db, user, c)
@@ -244,7 +258,7 @@ def delete_class(class_id: int, user: User = Depends(require_roles("teacher", "a
 
 
 @router.post("/{class_id}/restore")
-def restore_class(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def restore_class(class_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     c = db.get(SchoolClass, class_id)
     if c is None or c.deleted_at is None:
         raise HTTPException(status_code=404, detail="Classe introuvable dans la corbeille.")
@@ -290,7 +304,7 @@ def attach_school(class_id: int, data: SchoolLinkIn, user: User = Depends(requir
 
 
 @router.delete("/{class_id}/school")
-def detach_school(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def detach_school(class_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     """Détache la classe : elle redevient indépendante, sans rien perdre (professeur principal ou administrateur de l'établissement)."""
     c = db.get(SchoolClass, class_id)
     if c is None or c.deleted_at is not None or c.school_id is None:
@@ -305,7 +319,7 @@ def detach_school(class_id: int, user: User = Depends(require_roles("teacher", "
 
 
 @router.get("/{class_id}")
-def class_detail(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def class_detail(class_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     c = own_class(db, user, class_id)
     members = db.execute(
         select(User.id, User.full_name)
@@ -317,7 +331,7 @@ def class_detail(class_id: int, user: User = Depends(require_roles("teacher", "a
 
 
 @router.delete("/{class_id}/members/{student_id}", status_code=204)
-def remove_member(class_id: int, student_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def remove_member(class_id: int, student_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     c = own_class(db, user, class_id)
     _require_manager(db, user, c)
     m = db.scalar(select(ClassMembership).where(ClassMembership.class_id == c.id, ClassMembership.student_id == student_id))
@@ -331,7 +345,7 @@ def remove_member(class_id: int, student_id: int, user: User = Depends(require_r
 
 
 @router.get("/{class_id}/self-assessments")
-def class_self_assessments_route(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def class_self_assessments_route(class_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     """Auto-évaluations des démonstrations : réussite par critère et détail par élève (matière de l'enseignant)."""
     c = own_class(db, user, class_id)
     subject_id = teacher_subject_in_class(db, user.id, c.id) if _teaching(db, user, c) else None
@@ -339,7 +353,7 @@ def class_self_assessments_route(class_id: int, user: User = Depends(require_rol
 
 
 @router.get("/{class_id}/results")
-def class_results(class_id: int, user: User = Depends(require_roles("teacher", "admin")), db: Session = Depends(get_db)):
+def class_results(class_id: int, user: User = Depends(require_roles("teacher", "school_admin", "admin")), db: Session = Depends(get_db)):
     """Résultats de la classe. Un enseignant ne voit que sa matière ; les administrateurs (Edu-CI, établissement) voient tout."""
     c = own_class(db, user, class_id)
     teaching = _teaching(db, user, c)

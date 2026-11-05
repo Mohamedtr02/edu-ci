@@ -116,6 +116,8 @@ export default function FamilyPage() {
   const { user } = useAuth();
   const { data, error, loading, reload } = useApi<any[]>("/links");
   const [email, setEmail] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [inviteOk, setInviteOk] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
   const [pwdChild, setPwdChild] = useState<any | null>(null);
   const [removal, setRemoval] = useState<any | null>(null);
@@ -136,6 +138,15 @@ export default function FamilyPage() {
           <Field label="Adresse e-mail ou identifiant du compte élève">{(id) => <input id={id} type="text" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
           <div><button className="btn primary" disabled={busy}>Envoyer la demande</button></div>
           {sent && <Notice kind="success">{sent}</Notice>}
+        </form>
+      )}
+      {parent && (
+        <form className="card stack mt" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api<{ detail: string }>("/links/invite-code", { body: { code: inviteCode } }); setInviteOk(r.detail); setInviteCode(""); await reload(); }); }}>
+          <h2>J&apos;ai un code de l&apos;établissement</h2>
+          <p className="muted small">L&apos;établissement de ton enfant peut te remettre un code parent. Il ne sert qu&apos;une fois et reste valable 30 jours.</p>
+          <Field label="Code parent">{(id) => <input id={id} required minLength={10} maxLength={20} autoCapitalize="characters" value={inviteCode} onChange={(e) => setInviteCode(e.target.value.toUpperCase())} placeholder="ABCDE-FGHJK" style={{ maxWidth: 220 }} />}</Field>
+          <div><button className="btn primary" disabled={busy}>Associer mon enfant</button></div>
+          {inviteOk && <Notice kind="success">{inviteOk}</Notice>}
         </form>
       )}
       <div className="mt">

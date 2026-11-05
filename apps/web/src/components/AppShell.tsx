@@ -42,6 +42,11 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
     { href: "/courses", label: "Catalogue" },
     { href: "/exams", label: "Examens officiels" },
   ],
+  school_admin: [
+    { href: "/school", label: "Mon établissement" },
+    { href: "/classes", label: "Classes" },
+    { href: "/exams", label: "Examens officiels" },
+  ],
   admin: [
     { href: "/dashboard", label: "Administration" },
     { href: "/admin/accounts", label: "Comptes & demandes" },

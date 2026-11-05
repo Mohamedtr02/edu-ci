@@ -10,7 +10,7 @@ import type { Level, SchoolClass } from "@/lib/types";
 export default function ClassesPage() {
   const { user } = useAuth();
   const { data, error, loading, reload } = useApi<SchoolClass[]>("/classes");
-  const isStaff = user?.role === "teacher" || user?.role === "admin";
+  const isStaff = user?.role === "teacher" || user?.role === "school_admin" || user?.role === "admin";
   const trash = useApi<any[]>(isStaff ? "/classes/trash" : null);
   const mySchools = useApi<any[]>(user?.role === "teacher" ? "/schools/mine" : null);
   const activeSchools = (mySchools.data ?? []).filter((s) => s.status === "active" && s.my_status === "active");
@@ -25,6 +25,7 @@ export default function ClassesPage() {
   const { run, busy, error: actErr } = useAction();
   if (!user) return null;
   const teacher = user.role === "teacher";
+  const head = user.role === "school_admin";
   const join = (path: string) =>
     run(async () => {
       const c = await api<SchoolClass>(path, { body: { code } });
@@ -36,7 +37,7 @@ export default function ClassesPage() {
   return (
     <>
       <PageHead
-        title={teacher ? "Mes classes" : "Ma classe"}
+        title={teacher ? "Mes classes" : head ? "Classes de l'établissement" : "Ma classe"}
         subtitle={teacher ? "Un enseignant par matière : chaque collègue rejoint la classe pour sa discipline avec le code enseignant." : undefined}
         actions={teacher && <button className="btn primary" onClick={() => setCreating(true)}>+ Nouvelle classe</button>}
       />
@@ -50,12 +51,12 @@ export default function ClassesPage() {
           <button className="btn primary" disabled={busy || code.length < 4} style={{ alignSelf: "flex-end" }}>Rejoindre</button>
         </form>
       )}
-      {loading && !data ? <Loading /> : data && data.length === 0 ? <Empty>{teacher ? "Crée une classe ou rejoins celle d'un collègue." : "Tu n'as pas encore rejoint de classe."}</Empty> : (
+      {loading && !data ? <Loading /> : data && data.length === 0 ? <Empty>{teacher ? "Crée une classe ou rejoins celle d'un collègue." : head ? "Aucune classe : crée-les depuis « Mon établissement »." : "Tu n'as pas encore rejoint de classe."}</Empty> : (
         <div className="grid cols-2">
           {data?.map((c) => (
             <article className="card stack tight" key={c.id}>
               <div className="row between">
-                <h2 style={{ margin: 0 }}>{teacher || user.role === "admin" ? <Link href={`/classes/${c.id}`} style={{ color: "inherit" }}>{c.name}</Link> : c.name}</h2>
+                <h2 style={{ margin: 0 }}>{teacher || head || user.role === "admin" ? <Link href={`/classes/${c.id}`} style={{ color: "inherit" }}>{c.name}</Link> : c.name}</h2>
                 {c.is_owner && <Badge kind="ok">Professeur principal</Badge>}
               </div>
               <p className="muted small">

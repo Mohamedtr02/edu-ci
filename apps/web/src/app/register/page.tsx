@@ -94,6 +94,7 @@ export default function RegisterPage() {
           {(id) => <input id={id} type="password" required minLength={8} autoComplete="new-password" value={form.password} onChange={set("password")} />}
         </Field>
         <button className="btn primary" disabled={busy}>{busy ? "Création…" : "Créer mon compte"}</button>
+        <p className="small center"><Link href="/inscrire-etablissement">Vous dirigez un établissement ? Inscription des établissements</Link></p>
         <p className="muted small center">
           En continuant, tu acceptes les <Link href="/conditions">conditions d&apos;utilisation</Link> et la <Link href="/confidentialite">politique de confidentialité</Link>.
         </p>

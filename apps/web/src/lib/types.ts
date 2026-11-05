@@ -1,4 +1,4 @@
-export type Role = "student" | "parent" | "teacher" | "admin";
+export type Role = "student" | "parent" | "teacher" | "school_admin" | "admin";
 
 export interface User {
   id: number;
