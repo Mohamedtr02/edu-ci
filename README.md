@@ -328,4 +328,4 @@ Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indi
 
 ## Avant toute mise en production
 
-Voir [docs/MVP.md](docs/MVP.md) (section « Avant la production »). En résumé : `SECRET_KEY` long et aléatoire, `ENVIRONMENT=production`, `COOKIE_SECURE=true` derrière HTTPS, mot de passe PostgreSQL propre, sauvegardes testées, limitation de débit partagée (la limite de connexion actuelle est en mémoire), relecture juridique de la confidentialité (données de mineurs) et validation pédagogique des cours.
+Voir [docs/MVP.md](docs/MVP.md) (section « Avant la production »). En résumé : `SECRET_KEY` long et aléatoire, `ENVIRONMENT=production`, `COOKIE_SECURE=true` derrière HTTPS, mot de passe PostgreSQL propre, sauvegardes testées (quotidiennes et chiffrées : voir [docs/SAUVEGARDES.md](docs/SAUVEGARDES.md)), limitation de débit partagée (la limite de connexion actuelle est en mémoire), relecture juridique de la confidentialité (données de mineurs) et validation pédagogique des cours.

@@ -1,0 +1,102 @@
+# Sauvegarde quotidienne de la base de production (Neon), hors de Render et de Neon.
+#
+# 1. pg_dump avec la même version de PostgreSQL que le serveur (fichiers PDF et images compris : ils sont en base).
+# 2. Test de restauration dans une base PostgreSQL temporaire : une sauvegarde qui ne se restaure pas est signalée.
+# 3. Chiffrement AES-256 (gpg) AVANT l'envoi : sans la phrase secrète, le fichier est illisible.
+# 4. Conservation 30 jours, puis suppression automatique par GitHub.
+#
+# Secrets à créer dans GitHub → Settings → Secrets and variables → Actions (voir docs/SAUVEGARDES.md) :
+#   BACKUP_DATABASE_URL  adresse de connexion Neon (idéalement un rôle en lecture seule)
+#   BACKUP_PASSPHRASE    phrase secrète de chiffrement, gardée aussi hors de GitHub (sinon sauvegardes inutilisables)
+# En cas d'échec, GitHub envoie un e-mail au propriétaire du dépôt.
+name: Sauvegarde quotidienne
+
+on:
+  schedule:
+    - cron: "30 2 * * *" # 02 h 30, heure d'Abidjan (UTC)
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sauvegarde
+  cancel-in-progress: false
+
+jobs:
+  sauvegarde:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DB_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Vérifier les secrets
+        run: |
+          if [ -z "$DB_URL" ] || [ -z "$PASSPHRASE" ]; then
+            echo "::error::Secrets BACKUP_DATABASE_URL et BACKUP_PASSPHRASE manquants (voir docs/SAUVEGARDES.md)."
+            exit 1
+          fi
+          if [ ${#PASSPHRASE} -lt 20 ]; then
+            echo "::error::BACKUP_PASSPHRASE trop courte (20 caractères au minimum)."
+            exit 1
+          fi
+          # SQLAlchemy écrit « postgresql+psycopg:// » ; pg_dump attend « postgresql:// ».
+          echo "PG_URL=$(echo "$DB_URL" | sed -E 's#^postgres(ql)?(\+[a-z0-9]+)?://#postgresql://#')" >> "$GITHUB_ENV"
+
+      - name: Installer le client PostgreSQL de la version du serveur
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client > /dev/null
+          VER=$(psql "$PG_URL" -tAc "SHOW server_version_num" | cut -c1-2)
+          echo "Serveur PostgreSQL $VER"
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y > /dev/null
+          sudo apt-get install -y -qq "postgresql-client-$VER" > /dev/null
+          echo "PG_VER=$VER" >> "$GITHUB_ENV"
+          echo "/usr/lib/postgresql/$VER/bin" >> "$GITHUB_PATH"
+
+      - name: Exporter la base
+        run: |
+          STAMP=$(date -u +%Y-%m-%d_%H%M)
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          pg_dump --version
+          pg_dump "$PG_URL" --format=custom --compress=9 --no-owner --no-privileges --file=edu-ci.dump
+          ls -lh edu-ci.dump
+          echo "### Sauvegarde $STAMP" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Taille : $(du -h edu-ci.dump | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tester la restauration dans une base temporaire
+        run: |
+          docker run -d --name restore -e POSTGRES_PASSWORD=essai -p 5499:5432 "postgres:$PG_VER" > /dev/null
+          for i in $(seq 1 30); do pg_isready -h 127.0.0.1 -p 5499 -q && break; sleep 2; done
+          export PGPASSWORD=essai
+          pg_restore -h 127.0.0.1 -p 5499 -U postgres -d postgres --no-owner --no-privileges --exit-on-error edu-ci.dump
+          SRC=$(psql "$PG_URL" -tAc "SELECT count(*) FROM users")
+          DST=$(psql -h 127.0.0.1 -p 5499 -U postgres -d postgres -tAc "SELECT count(*) FROM users")
+          REV=$(psql -h 127.0.0.1 -p 5499 -U postgres -d postgres -tAc "SELECT version_num FROM alembic_version")
+          echo "Comptes : production $SRC, restauration $DST ; migration $REV"
+          echo "- Restauration testée : $DST comptes, migration $REV" >> "$GITHUB_STEP_SUMMARY"
+          # quelques comptes peuvent être créés pendant l'export : seul un écart important est une erreur
+          if [ "$DST" -lt 1 ] || [ $((SRC - DST)) -gt 5 ]; then
+            echo "::error::Restauration incomplète ($DST comptes restaurés sur $SRC)."
+            exit 1
+          fi
+
+      - name: Chiffrer
+        run: |
+          printf '%s' "$PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --output "edu-ci_${STAMP}.dump.gpg" edu-ci.dump
+          sha256sum "edu-ci_${STAMP}.dump.gpg" > "edu-ci_${STAMP}.sha256"
+          shred -u edu-ci.dump
+          ls -lh edu-ci_*
+
+      - name: Conserver 30 jours
+        uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-${{ env.STAMP }}
+          path: |
+            edu-ci_*.dump.gpg
+            edu-ci_*.sha256
+          retention-days: 30
+          compression-level: 0 # déjà compressé et chiffré
+          if-no-files-found: error
