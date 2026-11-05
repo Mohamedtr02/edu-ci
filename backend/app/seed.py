@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import hash_password
-from app.core.time import today
+from app.core.time import today, utcnow
 from app.models import (
     Assignment,
     ClassMembership,
@@ -65,7 +65,7 @@ def seed(db: Session, password: str = DEMO_PASSWORD) -> dict:
     for email, name, role, level in DEMO_USERS:
         u = db.scalar(select(User).where(User.email == email))
         if u is None:
-            u = User(email=email, full_name=name, role=role, level=level, password_hash=hash_password(password))
+            u = User(email=email, full_name=name, role=role, level=level, password_hash=hash_password(password), email_verified_at=utcnow())
             db.add(u)
         if email in DEMO_TEACHER_SUBJECTS and u.subject_id is None:
             u.subject_id = subjects[DEMO_TEACHER_SUBJECTS[email]].id

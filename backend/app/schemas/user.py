@@ -11,3 +11,4 @@ class UserOut(BaseModel):
     level: str | None = None
     serie: str | None = None
     subject_id: int | None = None
+    email_verified: bool = False

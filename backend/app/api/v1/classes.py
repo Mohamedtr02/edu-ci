@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.constants import LEVELS, SERIES, level_label
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import get_current_user, require_roles, require_verified
 from app.core.time import utcnow
 from app.db.session import get_db
 from app.models import (
@@ -133,7 +133,7 @@ def list_classes(user: User = Depends(get_current_user), db: Session = Depends(g
 
 
 @router.post("/join")
-def join_class(data: JoinIn, student: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+def join_class(data: JoinIn, student: User = Depends(require_roles("student")), _v: User = Depends(require_verified), db: Session = Depends(get_db)):
     c = db.scalar(select(SchoolClass).where(SchoolClass.join_code == data.code.strip().upper()))
     if c is None:
         raise HTTPException(status_code=404, detail="Code de classe invalide.")
@@ -151,7 +151,7 @@ def join_class(data: JoinIn, student: User = Depends(require_roles("student")), 
 
 
 @router.post("/join-as-teacher")
-def join_as_teacher(data: JoinIn, teacher: User = Depends(require_roles("teacher")), db: Session = Depends(get_db)):
+def join_as_teacher(data: JoinIn, teacher: User = Depends(require_roles("teacher")), _v: User = Depends(require_verified), db: Session = Depends(get_db)):
     """Un collègue rejoint la classe pour SA matière, avec le code enseignant donné par le professeur principal."""
     c = db.scalar(select(SchoolClass).where(SchoolClass.teacher_code == data.code.strip().upper()))
     if c is None:

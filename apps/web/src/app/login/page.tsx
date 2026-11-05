@@ -36,6 +36,9 @@ function LoginForm() {
       <ErrorBox message={error} />
       <Field label="Adresse e-mail">{(id) => <input id={id} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
       <Field label="Mot de passe">{(id) => <input id={id} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
+      <p className="small" style={{ margin: 0 }}>
+        <Link href="/mot-de-passe-oublie">Mot de passe oublié ?</Link>
+      </p>
       <button className="btn primary" disabled={busy}>{busy ? "Connexion…" : "Se connecter"}</button>
       <p className="muted small center">
         Pas encore de compte ? <Link href="/register">Créer un compte</Link>

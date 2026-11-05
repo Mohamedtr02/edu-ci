@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     s3_secret_key: str | None = None
     s3_region: str | None = None
 
+    # E-mails (vérification, mot de passe oublié, alertes, assistance).
+    # email_backend : « console » (défaut : les e-mails s'affichent dans le journal), « smtp » ou « brevo » (API web,
+    # utile si l'hébergeur bloque les ports SMTP). Le mot de passe SMTP et la clé Brevo ne vont que dans l'environnement.
+    email_backend: str = "console"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    brevo_api_key: str | None = None
+    support_email: str | None = None  # boîte qui reçoit les demandes d'assistance (défaut : smtp_from)
+    # Adresse publique du site : sert à construire les liens envoyés par e-mail.
+    app_url: str = "http://localhost:3000"
+    email_verify_hours: int = 48
+    password_reset_minutes: int = 60
+
     @field_validator("database_url")
     @classmethod
     def normalize_database_url(cls, v: str) -> str:

@@ -19,11 +19,21 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     try:
         payload = decode_access_token(token)
         user_id = int(payload["sub"])
+        token_version = int(payload.get("tv", 0))
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(status_code=401, detail="Session expirée. Reconnecte-toi.")
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="Compte introuvable ou désactivé.")
+    if token_version != (user.token_version or 0):  # mot de passe changé depuis : session révoquée
+        raise HTTPException(status_code=401, detail="Session expirée. Reconnecte-toi.")
+    return user
+
+
+def require_verified(user: User = Depends(get_current_user)) -> User:
+    """Actions qui engagent d'autres personnes (rattacher un parent, rejoindre une classe) : adresse vérifiée exigée."""
+    if not user.email_verified:
+        raise HTTPException(status_code=403, detail="Vérifie d'abord ton adresse e-mail : clique sur le lien reçu (ou renvoie-le depuis le bandeau en haut de page).")
     return user
 
 

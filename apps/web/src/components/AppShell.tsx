@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, errorText } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useChild } from "@/lib/child";
 import { ROLE_LABEL } from "@/lib/format";
@@ -92,6 +92,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const items = NAV[user.role];
+  const verifyBanner = !user.email_verified && <VerifyBanner email={user.email} />;
   return (
     <div className="shell">
       <div className="topbar">
@@ -139,6 +140,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             <strong>{user.full_name}</strong>
             <div className="muted small">{ROLE_LABEL[user.role]}{mySubject && ` · ${mySubject}`}</div>
           </div>
+          <Link className="btn sm" href="/account">Mon compte</Link>
           <button
             className="btn sm"
             onClick={async () => {
@@ -151,8 +153,42 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className="main" id="contenu">
+        {verifyBanner}
         {children}
       </main>
+    </div>
+  );
+}
+
+/** Adresse pas encore confirmée : rappel discret, avec renvoi du lien. */
+function VerifyBanner({ email }: { email: string }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="alert" role="status" style={{ marginBottom: "1rem" }}>
+      Confirme ton adresse <strong>{email}</strong> en ouvrant le lien reçu par e-mail : c&apos;est nécessaire pour rejoindre une classe ou associer
+      un parent.{" "}
+      {msg ? (
+        <span>{msg}</span>
+      ) : (
+        <button
+          className="btn sm"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              setMsg((await api<{ detail: string }>("/auth/resend-verification", { method: "POST" })).detail);
+            } catch (e) {
+              setMsg(errorText(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Envoi…" : "Renvoyer l'e-mail"}
+        </button>
+      )}{" "}
+      <Link href="/account">Changer d&apos;adresse</Link>
     </div>
   );
 }

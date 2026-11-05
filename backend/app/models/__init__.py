@@ -19,11 +19,11 @@ from app.models.exams import MockExam, MockExamAttempt, MockExamQuestion, Offici
 from app.models.notification import Notification
 from app.models.planning import PlanningConstraint, StudySession, WeeklyGoal
 from app.models.school import ClassMembership, ClassTeacher, SchoolClass
-from app.models.user import ParentStudentLink, User
+from app.models.user import AccountToken, ParentStudentLink, User
 
 __all__ = [
     "AIConversation", "AIMessage", "AIResponseCache", "AIUsage", "Assignment", "AssignmentChange", "AssignmentPreparation",
     "Attempt", "Course", "Exercise", "FigureRender", "HintUse", "LatexBuild", "Lesson", "LessonAsset", "LessonVersion", "Publication", "SelfAssessment", "Subject", "MockExam", "MockExamAttempt",
     "MockExamQuestion", "OfficialExamDate", "Notification", "PlanningConstraint", "StudySession",
-    "WeeklyGoal", "ClassMembership", "ClassTeacher", "SchoolClass", "AppSetting", "Document", "DocumentChunk", "ParentStudentLink", "User",
+    "WeeklyGoal", "ClassMembership", "ClassTeacher", "SchoolClass", "AppSetting", "Document", "DocumentChunk", "AccountToken", "ParentStudentLink", "User",
 ]

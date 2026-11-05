@@ -11,6 +11,7 @@ import sys
 from sqlalchemy import select
 
 from app.core.security import hash_password
+from app.core.time import utcnow
 from app.db.session import SessionLocal
 from app.models import User
 
@@ -49,7 +50,7 @@ def main() -> int:
             if len(pwd) < 12:
                 print("Mot de passe trop court.", file=sys.stderr)
                 return 1
-            db.add(User(email=email, full_name=args.name, role="admin", password_hash=hash_password(pwd)))
+            db.add(User(email=email, full_name=args.name, role="admin", password_hash=hash_password(pwd), email_verified_at=utcnow()))
             db.commit()
             print("Administrateur créé.")
     return 0

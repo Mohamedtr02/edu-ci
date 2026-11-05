@@ -3,7 +3,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import get_current_user, require_roles, require_verified
 from app.db.session import get_db
 from app.models import ParentStudentLink, User
 from app.services.notifications import notify
@@ -16,7 +16,7 @@ class LinkRequest(BaseModel):
 
 
 @router.post("", status_code=202)
-def request_link(data: LinkRequest, parent: User = Depends(require_roles("parent")), db: Session = Depends(get_db)):
+def request_link(data: LinkRequest, parent: User = Depends(require_roles("parent")), _v: User = Depends(require_verified), db: Session = Depends(get_db)):
     """Le parent demande l'association. Réponse identique que le compte existe ou non (pas d'énumération)."""
     student = db.scalar(select(User).where(User.email == data.student_email.lower(), User.role == "student"))
     if student and student.is_active:
@@ -61,7 +61,7 @@ def my_links(user: User = Depends(get_current_user), db: Session = Depends(get_d
 
 
 @router.post("/{link_id}/accept")
-def accept(link_id: int, student: User = Depends(require_roles("student")), db: Session = Depends(get_db)):
+def accept(link_id: int, student: User = Depends(require_roles("student")), _v: User = Depends(require_verified), db: Session = Depends(get_db)):
     link = db.get(ParentStudentLink, link_id)
     if link is None or link.student_id != student.id:
         raise HTTPException(status_code=404, detail="Demande introuvable.")

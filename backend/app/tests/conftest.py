@@ -91,7 +91,7 @@ def subject_id_for(code: str) -> int:
 
 @pytest.fixture
 def make_user(client):
-    def factory(role: str, level: str | None = None, name: str | None = None, subject: str = "maths", serie: str | None = None) -> Actor:
+    def factory(role: str, level: str | None = None, name: str | None = None, subject: str = "maths", serie: str | None = None, verified: bool = True) -> Actor:
         from app.core.constants import SERIES
 
         n = next(_counter)
@@ -110,6 +110,14 @@ def make_user(client):
         r = client.post("/api/v1/auth/register", json=payload)
         assert r.status_code == 201, r.text
         body = r.json()
+        if verified:
+            from app.core.time import utcnow
+            from app.models import User
+
+            with SessionLocal() as session:
+                session.get(User, body["user"]["id"]).email_verified_at = utcnow()
+                session.commit()
+            body["user"]["email_verified"] = True
         return Actor(client, body["user"], body["access_token"])
 
     return factory
@@ -118,11 +126,12 @@ def make_user(client):
 @pytest.fixture
 def make_admin(client, db):
     from app.core.security import hash_password
+    from app.core.time import utcnow
     from app.models import User
 
     def factory() -> Actor:
         n = next(_counter)
-        u = User(email=f"admin{n}@example.com", full_name="Admin", role="admin", password_hash=hash_password("motdepasse-solide-1"))
+        u = User(email=f"admin{n}@example.com", full_name="Admin", role="admin", password_hash=hash_password("motdepasse-solide-1"), email_verified_at=utcnow())
         db.add(u)
         db.commit()
         r = client.post("/api/v1/auth/login", json={"email": u.email, "password": "motdepasse-solide-1"})

@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         170 tests (pytest)
+  tests/         181 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -301,6 +301,15 @@ budget mensuel avec alerte à 80 % et passage automatique en mode local (gratuit
 **Fournisseur d'IA, modifiable à tout moment.** Dans *Administration → Intelligence artificielle* : saisir les clés API (chiffrées en base avec une clé dérivée de `SECRET_KEY` — si elle change, il faut ressaisir les clés), choisir le fournisseur et le modèle (bouton « Charger » pour lister les modèles, « Tester » pour vérifier), le modèle d'embeddings et la limite de messages par élève et par jour. Le changement s'applique au message suivant. Fournisseurs : Anthropic (SDK officiel), OpenAI, Mistral, Gemini, DeepSeek, Groq, et « Autre » pour toute API compatible OpenAI (OpenRouter, Ollama en local…). Les variables `*_API_KEY` de `backend/.env` restent possibles comme valeurs initiales ; une clé saisie dans l'interface est prioritaire.
 
 Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indices progressifs sur les exercices et citation des passages des documents. Si le fournisseur actif tombe en panne, le tuteur repasse automatiquement en mode local pour ne pas laisser l'élève sans réponse. Changer de modèle d'embeddings impose de réindexer les documents (bouton prévu).
+
+## Comptes et e-mails
+
+- **Vérification de l'adresse** à l'inscription : lien valable 48 h, à usage unique, renvoyable depuis le bandeau (3 fois par heure). Un compte non vérifié peut se connecter, mais pas rejoindre une classe ni associer un parent. Les comptes créés avant cette fonction sont considérés comme vérifiés.
+- **Mot de passe oublié** : lien valable 60 min, à usage unique. La réponse est la même que l'adresse existe ou non. Une réinitialisation ou un changement de mot de passe déconnecte toutes les autres sessions (`token_version`).
+- **Mon compte** : changement de mot de passe et d'adresse e-mail. La nouvelle adresse doit être confirmée, et l'ancienne est prévenue.
+- **Assistance** : formulaire public sur `/assistance`, envoyé à `SUPPORT_EMAIL`, avec l'expéditeur en « Répondre à ».
+- Seule l'empreinte SHA-256 des liens est enregistrée (table `account_tokens`).
+- Configuration : variables `EMAIL_BACKEND`, `SMTP_*`, `SUPPORT_EMAIL` et `APP_URL` (voir `backend/.env.example`). En développement, `console` écrit les e-mails dans le journal de l'API. Si l'hébergeur bloque le SMTP, utiliser `EMAIL_BACKEND=brevo` avec `BREVO_API_KEY`.
 
 ## Avant toute mise en production
 

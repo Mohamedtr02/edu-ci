@@ -26,6 +26,7 @@ from app.api.v1 import (
     notifications,
     official,
     planning,
+    support,
 )
 from app.core.config import settings
 from app.core.constants import LEVELS, OFFICIAL_EXAMS, SERIES
@@ -86,7 +87,7 @@ def meta(db: Session = Depends(get_db)):
     }
 
 
-for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents, library, bank, authoring):
+for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents, library, bank, authoring, support):
     api.include_router(module.router)
 
 app.include_router(api)

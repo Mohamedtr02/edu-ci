@@ -8,6 +8,7 @@ export interface User {
   level: string | null;
   serie: string | null;
   subject_id: number | null;
+  email_verified: boolean;
 }
 
 export interface Level {

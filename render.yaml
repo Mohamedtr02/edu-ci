@@ -26,6 +26,23 @@ services:
         value: "true"
       - key: AI_PROVIDER
         value: local
+      # E-mails (vérification, mot de passe oublié, assistance). Le mot de passe se saisit dans Render, jamais ici.
+      - key: EMAIL_BACKEND
+        value: smtp
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        value: edu.ci.information@gmail.com
+      - key: SMTP_FROM
+        value: edu.ci.information@gmail.com
+      - key: SUPPORT_EMAIL
+        value: edu.ci.information@gmail.com
+      - key: SMTP_PASSWORD
+        sync: false # mot de passe d'application Gmail
+      - key: APP_URL
+        value: https://edu-ci-web.onrender.com # adresse publique du site (liens des e-mails)
       # Service de compilation LaTeX ci-dessous (adresse publique, protégée par le jeton partagé)
       - key: COMPILER_URL
         value: https://edu-ci-latex.onrender.com
