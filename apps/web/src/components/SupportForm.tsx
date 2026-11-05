@@ -26,7 +26,7 @@ export default function SupportForm() {
   useEffect(() => {
     if (user) {
       setName((n) => n || user.full_name);
-      setEmail((m) => m || user.email);
+      setEmail((m) => m || user.email || "");
     }
   }, [user]);
 

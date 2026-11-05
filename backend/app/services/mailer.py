@@ -72,7 +72,10 @@ def send(to: str, subject: str, text: str, reply_to: str | None = None) -> None:
 
 
 def send_safely(to: str, subject: str, text: str, reply_to: str | None = None) -> None:
-    """Version pour les tâches de fond : l'échec est journalisé (Render → Logs)."""
+    """Version pour les tâches de fond : l'échec est journalisé (Render → Logs).
+    Sans adresse (compte enfant créé par un parent), rien n'est envoyé."""
+    if not to:
+        return
     try:
         send(to, subject, text, reply_to)
     except MailError:

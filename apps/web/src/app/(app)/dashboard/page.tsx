@@ -287,7 +287,7 @@ function AdminDashboard() {
   if (loading) return <Loading />;
   if (error) return <ErrorBox message={error} onRetry={reload} />;
   if (!data) return null;
-  const list = (users.data ?? []).filter((u) => !q || u.email.includes(q.toLowerCase()) || u.full_name.toLowerCase().includes(q.toLowerCase()));
+  const list = (users.data ?? []).filter((u) => !q || (u.email ?? u.username ?? "").includes(q.toLowerCase()) || u.full_name.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="stack">
       <div className="grid cols-3">
@@ -312,7 +312,7 @@ function AdminDashboard() {
               <tbody>
                 {list.map((u) => (
                   <tr key={u.id}>
-                    <td>{u.full_name}</td><td>{u.email}</td><td>{ROLE_LABEL[u.role]}</td>
+                    <td>{u.full_name}</td><td>{u.email ?? u.username}</td><td>{ROLE_LABEL[u.role]}</td>
                     <td>
                       {u.role === "teacher" ? (
                         <select
@@ -329,9 +329,7 @@ function AdminDashboard() {
                     </td>
                     <td>{u.is_active ? <Badge kind="ok">Actif</Badge> : <Badge kind="bad">Désactivé</Badge>}</td>
                     <td>
-                      <button className="btn sm" disabled={busy} onClick={() => run(async () => { await api(`/admin/users/${u.id}`, { method: "PATCH", body: { is_active: !u.is_active } }); await users.reload(); })}>
-                        {u.is_active ? "Désactiver" : "Réactiver"}
-                      </button>
+                      <Link className="btn sm" href={`/admin/accounts?u=${u.id}`}>Gérer</Link>
                     </td>
                   </tr>
                 ))}

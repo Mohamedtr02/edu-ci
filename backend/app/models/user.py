@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utcnow
@@ -11,7 +11,9 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    # Vide pour un compte enfant créé par un parent (connexion par identifiant) ou un compte supprimé.
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
+    username: Mapped[str | None] = mapped_column(String(40), unique=True, index=True, nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     full_name: Mapped[str] = mapped_column(String(120))
     # MVP : un seul rôle par compte (student, parent, teacher, admin).
@@ -25,6 +27,13 @@ class User(Base):
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Incrémenté à chaque changement de mot de passe : les jetons de session émis avant deviennent invalides.
     token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Parent qui a créé le compte enfant : il peut en changer le mot de passe tant que l'enfant n'a pas d'adresse e-mail.
+    managed_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Motif de la dernière suspension (affiché à l'administrateur).
+    status_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Suppression différée : le compte est bloqué, puis effacé à cette date (récupérable jusque-là).
+    deletion_scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     @property
     def email_verified(self) -> bool:
@@ -58,3 +67,39 @@ class ParentStudentLink(Base):
     student_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | accepted
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class LinkRemovalRequest(Base):
+    """L'élève ne retire pas un parent lui-même : il le demande, l'assistance vérifie puis décide.
+    « confidential » : situation de danger, le parent n'est pas contacté ni prévenu."""
+
+    __tablename__ = "link_removal_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # Vidé quand le lien est retiré : la demande et la décision restent dans l'historique.
+    link_id: Mapped[int | None] = mapped_column(ForeignKey("parent_student_links.id", ondelete="SET NULL"), nullable=True, index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    reason: Mapped[str] = mapped_column(Text)
+    confidential: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending | approved | refused
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AuditLog(Base):
+    """Journal des opérations sensibles (suspension, suppression, retrait d'un parent…). Jamais modifié.
+    target_label garde le nom et l'adresse au moment de l'action : la trace reste lisible après suppression du compte."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    action: Mapped[str] = mapped_column(String(40), index=True)
+    target_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    target_label: Mapped[str] = mapped_column(String(300), default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

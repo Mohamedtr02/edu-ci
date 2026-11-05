@@ -1,5 +1,6 @@
 import logging
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1 import (
     admin,
+    admin_accounts,
     ai,
     ai_admin,
     assignments,
@@ -30,10 +32,17 @@ from app.api.v1 import (
 )
 from app.core.config import settings
 from app.core.constants import LEVELS, OFFICIAL_EXAMS, SERIES
-from app.db.session import check_database, get_db
+from app.db.session import SessionLocal, check_database, get_db
 from app.models import Subject
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    purge_deleted_accounts()
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Edu-CI API",
     description="API de la plateforme éducative Edu-CI",
     version="0.3.0",
@@ -87,10 +96,21 @@ def meta(db: Session = Depends(get_db)):
     }
 
 
-for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, ai_admin, documents, library, bank, authoring, support):
+for module in (auth, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, admin_accounts, ai_admin, documents, library, bank, authoring, support):
     api.include_router(module.router)
 
 app.include_router(api)
+
+
+def purge_deleted_accounts() -> None:
+    """Comptes arrivés à la fin du délai de récupération (aussi vérifié à l'ouverture de l'administration)."""
+    from app.services.lifecycle import purge_due
+
+    try:
+        with SessionLocal() as db:
+            purge_due(db)
+    except SQLAlchemyError:
+        logging.getLogger("edu-ci").exception("Purge des comptes supprimés impossible au démarrage")
 
 
 @app.get("/")

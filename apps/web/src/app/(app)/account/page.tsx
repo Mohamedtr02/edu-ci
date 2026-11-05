@@ -1,4 +1,5 @@
 "use client";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Badge, ErrorBox, Field, Notice, PageHead } from "@/components/ui";
 import { api, errorText } from "@/lib/api";
@@ -64,7 +65,7 @@ function PasswordForm() {
   );
 }
 
-function EmailForm() {
+function EmailForm({ hasEmail }: { hasEmail: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const a = useAction();
@@ -77,8 +78,12 @@ function EmailForm() {
         if (done) setPassword("");
       }}
     >
-      <h2>Changer d&apos;adresse e-mail</h2>
-      <p className="muted small">Un lien de confirmation est envoyé à la nouvelle adresse. Ton adresse actuelle reste active tant qu&apos;il n&apos;est pas ouvert.</p>
+      <h2>{hasEmail ? "Changer d'adresse e-mail" : "Ajouter mon adresse e-mail"}</h2>
+      <p className="muted small">
+        {hasEmail
+          ? "Un lien de confirmation est envoyé à la nouvelle adresse. Ton adresse actuelle reste active tant qu'il n'est pas ouvert."
+          : "Avec ta propre adresse, tu pourras récupérer ton mot de passe toi-même. Un lien de confirmation y sera envoyé."}
+      </p>
       <ErrorBox message={a.error} />
       {a.ok && <Notice kind="success">{a.ok}</Notice>}
       <Field label="Nouvelle adresse e-mail">{(id) => <input id={id} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
@@ -100,13 +105,57 @@ export default function AccountPage() {
         <div className="row between">
           <div>
             <strong>{user.full_name}</strong>
-            <div className="muted">{user.email}</div>
+            <div className="muted">{user.email ?? <>Identifiant : <strong>{user.username}</strong></>}</div>
           </div>
           {user.email_verified ? <Badge kind="ok">Adresse confirmée</Badge> : <Badge kind="warn">Adresse à confirmer</Badge>}
         </div>
       </div>
       <PasswordForm />
-      <EmailForm />
+      <EmailForm hasEmail={!!user.email} />
+      <DeleteAccount />
     </>
+  );
+}
+
+/** Suppression demandée par l'utilisateur : compte bloqué tout de suite, effacé après le délai de récupération. */
+function DeleteAccount() {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [reason, setReason] = useState("");
+  const a = useAction();
+  if (!open)
+    return (
+      <div className="card stack">
+        <h2>Supprimer mon compte</h2>
+        <p className="muted small">Ton compte est désactivé tout de suite puis supprimé au bout de 30 jours. Pendant ce délai, l&apos;assistance peut encore le récupérer.</p>
+        <div><button className="btn danger" onClick={() => setOpen(true)}>Supprimer mon compte…</button></div>
+      </div>
+    );
+  return (
+    <form
+      className="card stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!window.confirm("Confirmer la suppression de ton compte ?")) return;
+        const done = await a.run(async () => (await api<{ detail: string }>("/auth/delete-account", { body: { password, reason } })).detail);
+        if (done) setTimeout(() => router.replace("/login"), 4000);
+      }}
+    >
+      <h2>Supprimer mon compte</h2>
+      <ErrorBox message={a.error} />
+      {a.ok ? <Notice kind="success">{a.ok}</Notice> : (
+        <>
+          <Field label="Pourquoi pars-tu ? (facultatif)">{(id) => <textarea id={id} rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
+          <Field label="Mot de passe" hint="Pour confirmer que c'est bien toi.">
+            {(id) => <input id={id} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />}
+          </Field>
+          <div className="row">
+            <button className="btn danger" disabled={a.busy}>{a.busy ? "Suppression…" : "Supprimer définitivement"}</button>
+            <button type="button" className="btn" onClick={() => setOpen(false)}>Annuler</button>
+          </div>
+        </>
+      )}
+    </form>
   );
 }

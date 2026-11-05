@@ -34,7 +34,7 @@ function LoginForm() {
     <form className="card stack auth-box" onSubmit={submit}>
       <h1>Connexion</h1>
       <ErrorBox message={error} />
-      <Field label="Adresse e-mail">{(id) => <input id={id} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
+      <Field label="Adresse e-mail ou identifiant" hint="Compte enfant créé par un parent : utilise ton identifiant (ex. aya.4821).">{(id) => <input id={id} type="text" autoComplete="username" autoCapitalize="none" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
       <Field label="Mot de passe">{(id) => <input id={id} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />}</Field>
       <p className="small" style={{ margin: 0 }}>
         <Link href="/mot-de-passe-oublie">Mot de passe oublié ?</Link>

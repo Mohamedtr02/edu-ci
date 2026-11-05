@@ -43,6 +43,7 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
   ],
   admin: [
     { href: "/dashboard", label: "Administration" },
+    { href: "/admin/accounts", label: "Comptes & demandes" },
     { href: "/library", label: "Bibliothèque & éditeur LaTeX" },
     { href: "/bank", label: "Banque d'exercices & indices" },
     { href: "/admin/documents", label: "Documents pédagogiques" },
@@ -92,7 +93,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const items = NAV[user.role];
-  const verifyBanner = !user.email_verified && <VerifyBanner email={user.email} />;
+  const verifyBanner = !user.email_verified && <VerifyBanner email={user.email ?? ""} />;
   return (
     <div className="shell">
       <div className="topbar">

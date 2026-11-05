@@ -2,7 +2,8 @@ export type Role = "student" | "parent" | "teacher" | "admin";
 
 export interface User {
   id: number;
-  email: string;
+  email: string | null;
+  username: string | null;
   full_name: string;
   role: Role;
   level: string | null;

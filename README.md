@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         181 tests (pytest)
+  tests/         189 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -310,6 +310,21 @@ Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indi
 - **Assistance** : formulaire public sur `/assistance`, envoyé à `SUPPORT_EMAIL`, avec l'expéditeur en « Répondre à ».
 - Seule l'empreinte SHA-256 des liens est enregistrée (table `account_tokens`).
 - Configuration : variables `EMAIL_BACKEND`, `SMTP_*`, `SUPPORT_EMAIL` et `APP_URL` (voir `backend/.env.example`). En développement, `console` écrit les e-mails dans le journal de l'API. Si l'hébergeur bloque le SMTP, utiliser `EMAIL_BACKEND=brevo` avec `BREVO_API_KEY`.
+
+## Relations et administration des comptes
+
+- **Compte enfant** : un parent crée le compte d'un enfant sans adresse e-mail (*Mes enfants*). L'enfant se connecte avec un identifiant (ex. `aya.4821`). Le parent peut changer son mot de passe tant que l'enfant n'a pas ajouté sa propre adresse dans *Mon compte*.
+- **Retrait d'un parent** : l'élève ne peut pas retirer seul un parent associé (il peut seulement refuser une demande en attente). Il envoie une demande de retrait, que l'assistance traite dans *Administration → Comptes & demandes*.
+  - Une demande **confidentielle** (danger signalé) passe en priorité et le parent n'est jamais prévenu.
+  - Un parent peut retirer son propre accès, jamais celui d'un autre responsable.
+- **Suspension** : motif obligatoire. Les sessions sont fermées immédiatement. À la connexion, la personne voit pourquoi l'accès est fermé, seulement si son mot de passe est correct.
+- **Suppression différée** : motif, vérification des rattachements (enfants, classes, devoirs…) et saisie de l'adresse du compte pour confirmer.
+  - Le compte est bloqué, puis effacé au bout de 30 jours. Il reste récupérable d'ici là (« Annuler la suppression »).
+  - À la fin du délai, les élèves et les parents sont **effacés** avec leurs données personnelles. Les enseignants et les administrateurs sont **anonymisés**, pour garder les classes, devoirs et cours qui servent à d'autres.
+  - La purge a lieu au démarrage de l'API et à l'ouverture de l'administration.
+- **Suppression par l'utilisateur** : *Mon compte → Supprimer mon compte*, avec le même délai de 30 jours. Les parents d'un élève sont prévenus. Le dernier administrateur actif ne peut pas partir.
+- **Adresse perdue** : après vérification de l'identité, l'administration envoie un lien de confirmation vers la nouvelle adresse. L'adresse ne change qu'une fois ce lien ouvert.
+- **Journal d'audit** (table `audit_logs`) : chaque opération sensible est tracée (qui, quoi, quel compte, motif). Le nom et l'adresse du compte y restent lisibles même après sa suppression.
 
 ## Avant toute mise en production
 

@@ -10,6 +10,7 @@ from app.core.deps import require_roles
 from app.core.time import today
 from app.db.session import get_db
 from app.models import AIMessage, ClassTeacher, Course, Document, Subject, User
+from app.services import audit
 from app.services.ai_config import get_ai_config
 from app.services.reminders import run_reminders
 
@@ -46,9 +47,12 @@ def patch_user(user_id: int, data: UserPatch, admin: User = Depends(require_role
     if data.role is not None:
         if data.role not in ALL_ROLES:
             raise HTTPException(status_code=422, detail="Rôle inconnu.")
+        if data.role != u.role:
+            audit.record(db, admin, "account.role_changed", u, "", old=u.role, new=data.role)
         u.role = data.role
-    if data.is_active is not None:
+    if data.is_active is not None and data.is_active != u.is_active:
         u.is_active = data.is_active
+        audit.record(db, admin, "account.reactivated" if data.is_active else "account.suspended", u, "Depuis le tableau de bord")
     if data.subject_id is not None and data.subject_id != u.subject_id:
         if u.role != "teacher":
             raise HTTPException(status_code=422, detail="Seuls les enseignants ont une matière.")

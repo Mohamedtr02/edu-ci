@@ -43,6 +43,10 @@ export default function ForgotPasswordPage() {
             <ErrorBox message={error} />
             <Field label="Adresse e-mail">{(id) => <input id={id} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
             <button className="btn primary" disabled={busy}>{busy ? "Envoi…" : "Recevoir le lien"}</button>
+            <p className="muted small" style={{ margin: 0 }}>
+              Compte enfant sans adresse e-mail (connexion par identifiant) ? Demande à ton parent : il peut changer ton mot de passe depuis
+              son espace.
+            </p>
           </>
         )}
         <p className="muted small center">
