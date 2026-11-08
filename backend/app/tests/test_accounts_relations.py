@@ -191,3 +191,20 @@ def test_admin_sends_a_new_address_link_after_identity_check(client, make_user, 
     assert db.get(User, student.id).email == student.user["email"]  # inchangée tant que le lien n'est pas ouvert
     assert "account.email_change_sent" in actions(db)
     assert student.get("/admin/audit").status_code == 403
+
+
+def test_admin_can_purge_a_scheduled_account_immediately(make_user, make_admin, db):
+    from app.models import User
+
+    admin, student = make_admin(), make_user("student")
+    email = student.user["email"]
+    body = {"reason": "Compte de test", "confirm": email}
+    assert admin.post(f"/admin/accounts/{student.id}/purge-now", body).status_code == 409  # pas encore programmé
+    assert admin.post(f"/admin/accounts/{student.id}/delete", body).status_code == 200
+    assert admin.post(f"/admin/accounts/{student.id}/purge-now", {**body, "confirm": "autre@example.com"}).status_code == 422
+    assert make_user("teacher").post(f"/admin/accounts/{student.id}/purge-now", body).status_code == 403
+    r = admin.post(f"/admin/accounts/{student.id}/purge-now", body)
+    assert r.status_code == 200 and r.json()["mode"] == "deleted"
+    db.expire_all()
+    assert db.get(User, student.id) is None
+    assert any(a["action"] == "account.purged_now" for a in admin.get("/admin/audit").json())

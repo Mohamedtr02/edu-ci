@@ -11,6 +11,7 @@ const ACTION: Record<string, string> = {
   "account.reactivated": "Compte réactivé",
   "account.role_changed": "Profil modifié",
   "account.deletion_scheduled": "Suppression programmée (administration)",
+  "account.purged_now": "Effacement immédiat (administration)",
   "account.deletion_requested": "Suppression demandée par l'utilisateur",
   "account.deletion_cancelled": "Suppression annulée",
   "account.deleted": "Compte effacé",
@@ -67,7 +68,7 @@ function StatusBadge({ status }: { status: string }) {
 /** Fiche d'un compte : dépendances, historique, actions avec motif obligatoire. */
 function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
   const { data: u, error, reload } = useApi<any>(`/admin/accounts/${id}`);
-  const [mode, setMode] = useState<"" | "suspend" | "reactivate" | "delete" | "email" | "reset-2fa">("");
+  const [mode, setMode] = useState<"" | "suspend" | "reactivate" | "delete" | "purge-now" | "email" | "reset-2fa">("");
   const [reason, setReason] = useState("");
   const [confirm, setConfirm] = useState("");
   const [newEmail, setNewEmail] = useState("");
@@ -78,13 +79,18 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const body: Record<string, unknown> = { reason };
-    if (mode === "delete") body.confirm = confirm;
+    if (mode === "delete" || mode === "purge-now") body.confirm = confirm;
     if (mode === "email") body.new_email = newEmail;
     const done = await a.run(async () => {
       const r = await api<any>(`/admin/accounts/${id}/${mode}`, { body });
       setOk(r.detail ?? "Enregistré.");
       return true;
     });
+    if (done && mode === "purge-now") {
+      onChanged();
+      onClose();
+      return;
+    }
     if (done) {
       setMode("");
       setReason("");
@@ -128,6 +134,7 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
                 <button className="btn sm primary" onClick={() => setMode("reactivate")}>{u.status === "deletion_scheduled" ? "Annuler la suppression" : "Réactiver"}</button>
               )}
               {u.status !== "deletion_scheduled" && <button className="btn sm danger" onClick={() => setMode("delete")}>Supprimer…</button>}
+              {u.status === "deletion_scheduled" && <button className="btn sm danger" onClick={() => setMode("purge-now")}>Effacer définitivement maintenant…</button>}
               <button className="btn sm" onClick={() => setMode("email")}>Nouvelle adresse e-mail…</button>
               {u.mfa_enabled && <button className="btn sm" onClick={() => setMode("reset-2fa")}>Réinitialiser la double authentification…</button>}
             </div>
@@ -137,6 +144,12 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
               {mode === "delete" && (
                 <Notice kind="error">
                   Le compte est bloqué tout de suite et supprimé dans {u.deletion_days} jours (récupérable d&apos;ici là). Élèves et parents sont effacés ; enseignants et administrateurs sont anonymisés.
+                </Notice>
+              )}
+              {mode === "purge-now" && (
+                <Notice kind="error">
+                  Effacement immédiat et <strong>irréversible</strong>, sans attendre le délai de {u.deletion_days} jours. Élève ou parent : le compte et ses
+                  données sont effacés. Enseignant ou administrateur : le compte est anonymisé, ses classes, devoirs et cours restent.
                 </Notice>
               )}
               {mode === "reset-2fa" && (
@@ -149,11 +162,11 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
                 </>
               )}
               <Field label="Motif (enregistré dans le journal)">{(fid) => <textarea id={fid} required minLength={5} maxLength={500} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
-              {mode === "delete" && (
+              {(mode === "delete" || mode === "purge-now") && (
                 <Field label={`Pour confirmer, saisis : ${ident}`}>{(fid) => <input id={fid} required value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" />}</Field>
               )}
               <div className="row">
-                <button className={`btn ${mode === "delete" ? "danger" : "primary"}`} disabled={a.busy}>Confirmer</button>
+                <button className={`btn ${mode === "delete" || mode === "purge-now" ? "danger" : "primary"}`} disabled={a.busy}>{mode === "purge-now" ? "Effacer définitivement" : "Confirmer"}</button>
                 <button type="button" className="btn" onClick={() => setMode("")}>Annuler</button>
               </div>
             </form>

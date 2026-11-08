@@ -131,6 +131,23 @@ def schedule_delete(user_id: int, data: DeleteIn, background: BackgroundTasks, a
     return _row(u)
 
 
+@router.post("/accounts/{user_id}/purge-now")
+def purge_now(user_id: int, data: DeleteIn, admin: User = Depends(admin_only), db: Session = Depends(get_db)):
+    """Effacement immédiat d'un compte déjà programmé pour suppression (comptes de test, demande expresse),
+    sans attendre la fin du délai. Même règle qu'à l'échéance : élèves et parents effacés, autres profils anonymisés."""
+    u = _target(db, user_id, admin)
+    if not u.deletion_scheduled_at:
+        raise HTTPException(status_code=409, detail="Programme d'abord la suppression du compte (« Supprimer… »).")
+    expected = (u.email or u.username or str(u.id)).lower()
+    if data.confirm.strip().lower() != expected:
+        raise HTTPException(status_code=422, detail="La confirmation ne correspond pas à l'adresse (ou l'identifiant) du compte.")
+    label = audit.label(u)
+    audit.record(db, admin, "account.purged_now", None, data.reason, target_label=label, user_id=u.id)
+    mode = lifecycle.purge(db, u)
+    db.commit()
+    return {"mode": mode, "detail": "Compte effacé." if mode == "deleted" else "Compte anonymisé (ses classes, devoirs et cours sont conservés)."}
+
+
 class AdminEmailIn(ReasonIn):
     new_email: EmailStr
 
