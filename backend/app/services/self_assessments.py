@@ -29,9 +29,11 @@ def _demonstrations(version: LessonVersion) -> dict[str, dict]:
     return out
 
 
-def class_self_assessments(db: Session, class_id: int, subject_id: int | None) -> list[dict]:
-    """Démonstrations travaillées ou proposées à la classe, avec la réussite de chaque critère et le détail par élève."""
-    students = {u.id: u for u in db.scalars(select(User).where(User.id.in_(class_student_ids(db, class_id) or [0])).order_by(User.full_name))}
+def class_self_assessments(db: Session, class_id: int, subject_id: int | None, exclude: set[int] | None = None) -> list[dict]:
+    """Démonstrations travaillées ou proposées à la classe, avec la réussite de chaque critère et le détail par élève.
+    exclude : élèves à écarter (résultats non partagés avec l'établissement)."""
+    ids = [i for i in class_student_ids(db, class_id) if i not in (exclude or set())]
+    students = {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids or [0])).order_by(User.full_name))}
     rows = list(db.scalars(select(SelfAssessment).where(SelfAssessment.student_id.in_(list(students) or [0]))))
     # Leçons concernées : publiées à la classe (dans la version publiée) ou déjà travaillées par un élève.
     versions: dict[int, LessonVersion] = {}

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import require_roles
 from app.core.time import utcnow
 from app.db.session import get_db
-from app.models import AuditLog, LinkRemovalRequest, ParentStudentLink, User
+from app.models import AuditLog, ClassMembership, LinkRemovalRequest, ParentStudentLink, SchoolClass, SchoolMember, User
 from app.services import account, audit, lifecycle
 from app.services.mailer import send_safely
 from app.services.notifications import notify
@@ -45,7 +45,8 @@ class ReasonIn(BaseModel):
 
 
 @router.get("/accounts")
-def accounts(q: str | None = None, status: str | None = None, _: User = Depends(admin_only), db: Session = Depends(get_db)):
+def accounts(q: str | None = None, status: str | None = None, role: str | None = None, scope: str | None = None,
+             _: User = Depends(admin_only), db: Session = Depends(get_db)):
     lifecycle.purge_due(db)
     query = select(User).where(User.deleted_at.is_(None)).order_by(User.id.desc()).limit(300)
     if q:
@@ -55,6 +56,21 @@ def accounts(q: str | None = None, status: str | None = None, _: User = Depends(
         query = query.where(User.is_active.is_(False), User.deletion_scheduled_at.is_(None))
     elif status == "deletion_scheduled":
         query = query.where(User.deletion_scheduled_at.is_not(None))
+    if role:
+        query = query.where(User.role == role)
+    if scope == "independent":
+        # Enseignants sans établissement, élèves sans classe d'établissement, parents dont aucun enfant n'en a.
+        in_school_students = (select(ClassMembership.student_id).join(SchoolClass, SchoolClass.id == ClassMembership.class_id)
+                              .where(SchoolClass.school_id.is_not(None), SchoolClass.school_status == "approved",
+                                     SchoolClass.deleted_at.is_(None)))
+        members = select(SchoolMember.user_id).where(SchoolMember.status == "active")
+        parents_in_school = select(ParentStudentLink.parent_id).where(ParentStudentLink.student_id.in_(in_school_students),
+                                                                       ParentStudentLink.status == "accepted")
+        query = query.where(or_(
+            (User.role == "teacher") & User.id.not_in(members),
+            (User.role == "student") & User.id.not_in(in_school_students),
+            (User.role == "parent") & User.id.not_in(parents_in_school),
+        ))
     return [_row(u) for u in db.scalars(query)]
 
 

@@ -25,7 +25,8 @@ from app.models import (
     User,
 )
 from app.services import audit
-from app.services.access import school_admin_class_ids, school_admin_school_ids, teacher_class_ids, teacher_subject_in_class
+from app.services.parental import hidden_from_school
+from app.services.access import class_student_ids, school_admin_class_ids, school_admin_school_ids, teacher_class_ids, teacher_subject_in_class
 from app.services.self_assessments import class_self_assessments
 from app.services.preparation import delete_pending_steps, generate_preparations
 from app.services.progress import _latest_attempts
@@ -116,6 +117,11 @@ def _require_owner(user: User, c: SchoolClass) -> None:
 def _require_manager(db: Session, user: User, c: SchoolClass) -> None:
     if not can_manage(db, user, c):
         raise HTTPException(status_code=403, detail="Seul le professeur principal ou l'administrateur de l'établissement peut faire cela.")
+
+
+def _school_view(db: Session, user: User, c: SchoolClass) -> bool:
+    """Vue de l'établissement (administrateur qui n'enseigne pas dans la classe) : soumise au choix des parents."""
+    return user.role != "admin" and not _teaching(db, user, c)
 
 
 def _teaching(db: Session, user: User, c: SchoolClass) -> bool:
@@ -349,7 +355,8 @@ def class_self_assessments_route(class_id: int, user: User = Depends(require_rol
     """Auto-évaluations des démonstrations : réussite par critère et détail par élève (matière de l'enseignant)."""
     c = own_class(db, user, class_id)
     subject_id = teacher_subject_in_class(db, user.id, c.id) if _teaching(db, user, c) else None
-    return {"demonstrations": class_self_assessments(db, c.id, subject_id)}
+    exclude = hidden_from_school(db, class_student_ids(db, c.id)) if _school_view(db, user, c) else set()
+    return {"demonstrations": class_self_assessments(db, c.id, subject_id, exclude)}
 
 
 @router.get("/{class_id}/results")
@@ -361,6 +368,8 @@ def class_results(class_id: int, user: User = Depends(require_roles("teacher", "
     members = db.scalars(
         select(User).join(ClassMembership, ClassMembership.student_id == User.id).where(ClassMembership.class_id == c.id).order_by(User.full_name)
     ).all()
+    hidden = hidden_from_school(db, [m.id for m in members]) if _school_view(db, user, c) else set()
+    members = [m for m in members if m.id not in hidden]
     aq = select(Assignment.id).where(Assignment.class_id == c.id)
     eq = select(MockExam.id).where(MockExam.class_id == c.id)
     if teaching:
@@ -411,4 +420,5 @@ def class_results(class_id: int, user: User = Depends(require_roles("teacher", "
         "subject": {"id": subject.id, "name": subject.name} if subject else None,
         "students": students,
         "hard_lessons": hard,
+        "hidden_by_parents": len(hidden),
     }

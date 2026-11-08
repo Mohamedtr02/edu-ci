@@ -51,6 +51,8 @@ const NAV: Record<Role, { href: string; label: string }[]> = {
     { href: "/dashboard", label: "Administration" },
     { href: "/admin/accounts", label: "Comptes & demandes" },
     { href: "/admin/schools", label: "Établissements" },
+    { href: "/admin/support", label: "Assistance" },
+    { href: "/admin/backups", label: "Sauvegardes" },
     { href: "/library", label: "Bibliothèque & éditeur LaTeX" },
     { href: "/bank", label: "Banque d'exercices & indices" },
     { href: "/admin/documents", label: "Documents pédagogiques" },
@@ -69,6 +71,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [unread, setUnread] = useState(0);
   const subjects = useApi<Subject[]>(user?.role === "teacher" ? "/subjects" : null);
   const mySubject = subjects.data?.find((s) => s.id === user?.subject_id)?.name;
+  // Autorisations parentales : l'état est revérifié à chaque page ; hors règles, seules quelques pages restent ouvertes.
+  const parental = useApi<{ allowed: boolean; reason: string | null }>(user?.role === "student" ? "/parental/status" : null, { p: pathname });
+  const blocked = user?.role === "student" && parental.data && !parental.data.allowed && !["/family", "/account", "/notifications"].includes(pathname);
 
   useEffect(() => {
     if (!loading && !user) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
@@ -168,7 +173,16 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <main className="main" id="contenu">
         {verifyBanner}
         {mfaBanner}
-        {children}
+        {blocked ? (
+          <div className="card stack" role="alert" style={{ maxWidth: 560 }}>
+            <h1>Pause 🌙</h1>
+            <p>{parental.data?.reason}</p>
+            <p className="muted small">
+              Ces règles ont été fixées par tes parents. Tu les retrouves dans <Link href="/family">Parents</Link>, où tu peux aussi leur écrire ou
+              contacter l&apos;assistance si besoin.
+            </p>
+          </div>
+        ) : children}
       </main>
     </div>
   );

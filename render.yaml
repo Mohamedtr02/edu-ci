@@ -41,6 +41,11 @@ services:
         value: edu.ci.information@gmail.com
       - key: SMTP_PASSWORD
         sync: false # clé SMTP Brevo (xsmtpsib-…), à saisir dans Render uniquement
+      # État des sauvegardes (Administration → Sauvegardes) : jeton GitHub en lecture seule « Actions : read ».
+      - key: BACKUP_REPO
+        value: Mohamedtr02/edu-ci
+      - key: BACKUP_STATUS_TOKEN
+        sync: false
       - key: APP_URL
         value: https://edu-ci-web.onrender.com # adresse publique du site (liens des e-mails)
       # Service de compilation LaTeX ci-dessous (adresse publique, protégée par le jeton partagé)

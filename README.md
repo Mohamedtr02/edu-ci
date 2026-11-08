@@ -78,7 +78,7 @@ backend/app/
                  revision (révisions conseillées)
   models/        modèles SQLAlchemy        migrations/   Alembic
   core/          config, sécurité (argon2, JWT), dépendances d'autorisation
-  tests/         217 tests (pytest)
+  tests/         222 tests (pytest)
 services/latex-compiler/  service de compilation LaTeX isolé (Tectonic) + classe educi.cls
 apps/web/src/
   app/           pages (App Router) : publiques + groupe (app) authentifié
@@ -342,6 +342,27 @@ Sans fournisseur (`local`, par défaut), le tuteur fonctionne quand même : indi
 - **Corbeille (30 jours)** :
   - Une classe supprimée disparaît partout (devoirs, évaluations, tuteur, rappels), mais elle est restaurable avec ses élèves et ses devoirs. Ensuite, elle est effacée.
   - Un établissement suspendu ou supprimé perd sa gestion, mais ses classes continuent de fonctionner. À l'effacement définitif, elles redeviennent indépendantes : **aucun compte ni aucune classe n'est supprimé avec un établissement**.
+
+## Autorisations parentales
+
+Le parent règle chaque enfant associé dans *Mes enfants → Autorisations*. L'élève voit ces règles dans *Parents*.
+
+- **Plage horaire**, en heure de Côte d'Ivoire (temps universel). Elle peut passer minuit, par exemple 20:00 → 07:00.
+- **Durée maximale par jour**, de 15 à 720 minutes. Seul le temps actif compte : un écart de plus de 5 minutes entre deux actions n'est pas compté, et le simple rafraîchissement des notifications non plus.
+- **Contrôle côté serveur** : hors plage, ou une fois la durée atteinte, l'API répond 423. Restent ouverts : le compte, les notifications, les liens avec les parents (dont la demande de retrait) et la remise d'une évaluation commencée.
+- **Résultats vus par l'établissement** : si un parent refuse, l'administrateur d'établissement ne voit plus l'élève dans les résultats, les auto-évaluations ni les moyennes. Les enseignants de la classe le voient toujours.
+- **Plusieurs parents** : la règle la plus stricte s'applique. Seuls les liens acceptés comptent.
+
+## Super administrateur
+
+C'est un rôle interne (`admin`), sans inscription publique, avec double authentification obligatoire.
+
+- **Comptes & demandes** : filtres par profil et **« Indépendants »**, c'est-à-dire les enseignants sans établissement, les élèves sans classe d'établissement et les parents dont aucun enfant n'en a.
+- **Assistance** : chaque message du formulaire est enregistré et signalé. La réponse part par e-mail et reste attachée à la demande. Une demande peut être classée ou rouverte.
+- **Sauvegardes** :
+  - affiche les dernières exécutions de la sauvegarde GitHub Actions ;
+  - demande `BACKUP_REPO` et `BACKUP_STATUS_TOKEN` : un jeton fine-grained limité au dépôt, avec la seule permission *Actions : read* ;
+  - la restauration reste manuelle, selon `docs/SAUVEGARDES.md`.
 
 ## Sécurité
 

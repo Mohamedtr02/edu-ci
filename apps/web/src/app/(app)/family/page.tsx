@@ -112,6 +112,75 @@ function RemovalRequest({ link, onClose, onDone }: { link: any; onClose: () => v
   );
 }
 
+/** Autorisations fixées par le parent pour un enfant : plage horaire, durée quotidienne, résultats vus par l'établissement. */
+function Controls({ child, onClose }: { child: any; onClose: () => void }) {
+  const { data, error, reload } = useApi<any>(`/parental/${child.student_id}`);
+  const [form, setForm] = useState<{ start_time: string; end_time: string; daily_minutes: string; share: boolean } | null>(null);
+  const [saved, setSaved] = useState(false);
+  const a = useAction();
+  const f = form ?? (data && { start_time: data.mine.start_time ?? "", end_time: data.mine.end_time ?? "",
+                               daily_minutes: data.mine.daily_minutes ? String(data.mine.daily_minutes) : "", share: data.mine.share_results_with_school });
+  return (
+    <Modal title={`Autorisations — ${child.name}`} onClose={onClose}>
+      <ErrorBox message={error ?? a.error} onRetry={reload} />
+      {!f ? <Loading /> : (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            a.run(async () => {
+              await api(`/parental/${child.student_id}`, { method: "PUT", body: { start_time: f.start_time || null, end_time: f.end_time || null,
+                daily_minutes: f.daily_minutes ? Number(f.daily_minutes) : null, share_results_with_school: f.share } });
+              setSaved(true);
+              await reload();
+            });
+          }}
+        >
+          <p className="small muted">Aujourd&apos;hui : {data.minutes_used_today} min d&apos;utilisation active{data.allowed_now ? "" : " · accès en pause en ce moment"}.</p>
+          <fieldset className="stack tight">
+            <legend><strong>Plage horaire</strong> <span className="muted small">(heure de Côte d&apos;Ivoire, laisser vide = toute la journée)</span></legend>
+            <div className="row">
+              <Field label="De">{(id) => <input id={id} type="time" value={f.start_time} onChange={(e) => setForm({ ...f, start_time: e.target.value })} />}</Field>
+              <Field label="À">{(id) => <input id={id} type="time" value={f.end_time} onChange={(e) => setForm({ ...f, end_time: e.target.value })} />}</Field>
+            </div>
+            <p className="muted small">Une plage comme 20:00 → 07:00 passe minuit.</p>
+          </fieldset>
+          <Field label="Durée maximale par jour (minutes)" hint="15 à 720 minutes ; laisser vide = sans limite. Seul le temps actif sur le site compte.">
+            {(id) => <input id={id} type="number" min={15} max={720} step={15} value={f.daily_minutes} onChange={(e) => setForm({ ...f, daily_minutes: e.target.value })} style={{ maxWidth: 140 }} />}
+          </Field>
+          <label className="row small" style={{ gap: "0.5rem" }}>
+            <input type="checkbox" checked={f.share} onChange={(e) => setForm({ ...f, share: e.target.checked })} style={{ width: "auto" }} />
+            L&apos;établissement peut voir les résultats de mon enfant (ses enseignants les voient toujours).
+          </label>
+          <p className="muted small">Si plusieurs parents fixent des règles, la plus stricte s&apos;applique. Ton enfant voit ces règles.</p>
+          {saved && <Notice kind="success">Autorisations enregistrées.</Notice>}
+          <div className="row">
+            <button className="btn primary" disabled={a.busy}>Enregistrer</button>
+            <button type="button" className="btn" onClick={onClose}>Fermer</button>
+          </div>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
+/** Ce que voit l'élève : les règles en vigueur (transparence). */
+function MyRules() {
+  const { data } = useApi<any>("/parental/status");
+  if (!data || (!data.windows?.length && !data.daily_minutes && data.share_results_with_school !== false)) return null;
+  return (
+    <section className="card stack tight mt">
+      <h2>Autorisations fixées par mes parents</h2>
+      {!data.allowed && <Notice kind="info">{data.reason}</Notice>}
+      <ul className="small">
+        {data.windows?.map(([a, b]: string[]) => <li key={a + b}>Accès de {a} à {b}</li>)}
+        {data.daily_minutes && <li>{data.daily_minutes} min par jour au maximum (aujourd&apos;hui : {data.minutes_used} min)</li>}
+        {data.share_results_with_school === false && <li>Ton établissement ne voit pas tes résultats (tes enseignants, si).</li>}
+      </ul>
+    </section>
+  );
+}
+
 export default function FamilyPage() {
   const { user } = useAuth();
   const { data, error, loading, reload } = useApi<any[]>("/links");
@@ -121,6 +190,7 @@ export default function FamilyPage() {
   const [sent, setSent] = useState<string | null>(null);
   const [pwdChild, setPwdChild] = useState<any | null>(null);
   const [removal, setRemoval] = useState<any | null>(null);
+  const [controls, setControls] = useState<any | null>(null);
   const { run, busy, error: actErr } = useAction();
   if (!user) return null;
   const parent = user.role === "parent";
@@ -170,6 +240,7 @@ export default function FamilyPage() {
                   {!parent && l.status === "accepted" && !l.removal_requested && (
                     <button className="btn sm" onClick={() => setRemoval(l)}>Demander le retrait</button>
                   )}
+                  {parent && l.status === "accepted" && <button className="btn sm" onClick={() => setControls(l)}>Autorisations</button>}
                   {parent && l.can_reset_password && <button className="btn sm" onClick={() => setPwdChild(l)}>Changer son mot de passe</button>}
                   {parent && (
                     <button className="btn sm danger" disabled={busy} onClick={() => window.confirm("Ne plus suivre cet enfant ? Il faudra une nouvelle demande pour le suivre à nouveau.") && run(async () => { await api(`/links/${l.id}`, { method: "DELETE" }); await reload(); })}>
@@ -183,12 +254,14 @@ export default function FamilyPage() {
         )}
       </div>
       {parent && <div className="mt"><ChildForm onDone={reload} /></div>}
+      {!parent && <MyRules />}
       {!parent && (
         <p className="muted small mt">
           Un problème avec un parent associé ? Utilise « Demander le retrait » ou écris à l&apos;<Link href="/assistance">assistance</Link>.
         </p>
       )}
       {pwdChild && <ChildPassword child={pwdChild} onClose={() => setPwdChild(null)} />}
+      {controls && <Controls child={controls} onClose={() => setControls(null)} />}
       {removal && <RemovalRequest link={removal} onClose={() => setRemoval(null)} onDone={reload} />}
     </>
   );

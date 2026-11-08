@@ -36,6 +36,7 @@ from app.models import (
 from app.schemas.user import UserOut
 from app.services import account, audit
 from app.services.access import LIVE_CLASS, accepted_parent_ids, school_admin_school_ids
+from app.services.parental import hidden_from_school
 from app.services.preparation import delete_pending_steps, generate_preparations
 from app.services.progress import _latest_attempts
 from app.services.mailer import link as site_link
@@ -483,7 +484,9 @@ def school_stats(school_id: int, user: User = Depends(staff), db: Session = Depe
         active = set(db.scalars(select(Attempt.student_id).where(Attempt.student_id.in_(ids or [0]), Attempt.created_at >= week_ago)))
         active_all |= active
         attempted = correct = 0
-        for sid in ids:
+        hidden = hidden_from_school(db, ids)  # choix des parents : résultats non partagés exclus
+        shared = [i for i in ids if i not in hidden]
+        for sid in shared:
             for a, _, course in _latest_attempts(db, sid):
                 attempted += 1
                 correct += bool(a.is_correct)
@@ -492,7 +495,7 @@ def school_stats(school_id: int, user: User = Depends(staff), db: Session = Depe
                 tally[1] += bool(a.is_correct)
         exam_ids = list(db.scalars(select(MockExam.id).where(MockExam.class_id == c.id)))
         scores = [a.score / a.max_score for a in db.scalars(select(MockExamAttempt).where(
-            MockExamAttempt.exam_id.in_(exam_ids or [0]), MockExamAttempt.student_id.in_(ids or [0]),
+            MockExamAttempt.exam_id.in_(exam_ids or [0]), MockExamAttempt.student_id.in_(shared or [0]),
             MockExamAttempt.submitted_at.is_not(None))) if a.max_score]
         owner = db.get(User, c.teacher_id)
         out_classes.append({"id": c.id, "name": c.name, "level_label": level_label(c.level, c.serie),

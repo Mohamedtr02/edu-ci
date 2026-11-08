@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useAction, useApi } from "@/lib/hooks";
 
-const ROLE: Record<string, string> = { student: "Élève", parent: "Parent", teacher: "Enseignant", school_admin: "Administrateur d'établissement", admin: "Administrateur" };
+const ROLE: Record<string, string> = { student: "Élève", parent: "Parent", teacher: "Enseignant", school_admin: "Administrateur d'établissement", admin: "Super administrateur" };
 const ACTION: Record<string, string> = {
   "account.suspended": "Compte suspendu",
   "account.reactivated": "Compte réactivé",
@@ -42,6 +42,8 @@ const ACTION: Record<string, string> = {
   "link.created_by_school_code": "Parent associé avec un code de l'établissement",
   "class.created_by_school": "Classe créée par l'établissement",
   "class.owner_changed": "Professeur principal changé",
+  "parental.updated": "Autorisations parentales modifiées",
+  "support.answered": "Réponse de l'assistance envoyée",
   "class.trashed": "Classe mise à la corbeille",
   "class.restored": "Classe restaurée",
   "class.purged": "Classe effacée",
@@ -173,8 +175,10 @@ function AccountPanel({ id, onClose, onChanged }: { id: number; onClose: () => v
 function Users() {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  const [role, setRole] = useState("");
+  const [scope, setScope] = useState("");
   const [open, setOpen] = useState<number | null>(null);
-  const { data, error, loading, reload } = useApi<any[]>("/admin/accounts", { q: q || undefined, status: status || undefined });
+  const { data, error, loading, reload } = useApi<any[]>("/admin/accounts", { q: q || undefined, status: status || undefined, role: role || undefined, scope: scope || undefined });
   useEffect(() => {
     const u = new URLSearchParams(window.location.search).get("u");
     if (u) setOpen(Number(u));
@@ -188,6 +192,14 @@ function Users() {
           <option value="suspended">Suspendus</option>
           <option value="deletion_scheduled">Suppression programmée</option>
         </select>
+        <select aria-label="Profil" value={role} onChange={(e) => setRole(e.target.value)} style={{ width: "auto" }}>
+          <option value="">Tous les profils</option>
+          {Object.entries(ROLE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        <label className="row small" style={{ gap: "0.35rem" }}>
+          <input type="checkbox" checked={scope === "independent"} onChange={(e) => setScope(e.target.checked ? "independent" : "")} style={{ width: "auto" }} />
+          Indépendants (sans établissement)
+        </label>
       </div>
       <ErrorBox message={error} onRetry={reload} />
       {loading && !data ? <Loading /> : data && data.length === 0 ? <Empty>Aucun compte.</Empty> : (

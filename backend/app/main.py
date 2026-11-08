@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.api.v1 import (
     admin,
     admin_accounts,
+    admin_support,
     admin_schools,
     ai,
     ai_admin,
@@ -29,6 +30,7 @@ from app.api.v1 import (
     mock_exams,
     notifications,
     official,
+    parental,
     planning,
     schools,
     support,
@@ -112,7 +114,7 @@ def meta(db: Session = Depends(get_db)):
     }
 
 
-for module in (auth, mfa, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, admin_accounts, admin_schools, schools, ai_admin, documents, library, bank, authoring, support):
+for module in (auth, mfa, links, catalog, classes, assignments, planning, official, mock_exams, ai, notifications, dashboard, admin, admin_accounts, admin_schools, schools, ai_admin, documents, library, bank, authoring, support, parental, admin_support):
     api.include_router(module.router)
 
 app.include_router(api)

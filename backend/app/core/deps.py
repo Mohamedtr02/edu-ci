@@ -30,7 +30,20 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise HTTPException(status_code=401, detail="Compte introuvable ou désactivé.")
     if token_version != (user.token_version or 0):  # mot de passe changé depuis : session révoquée
         raise HTTPException(status_code=401, detail="Session expirée. Reconnecte-toi.")
+    if user.role == "student" and not _parental_exempt(request.url.path):
+        from app.services.parental import enforce
+
+        enforce(db, user)  # autorisations parentales : temps compté, accès bloqué hors plage ou au-delà de la durée (423)
     return user
+
+
+# Restent ouverts malgré les autorisations parentales : compte et déconnexion, notifications, état des autorisations,
+# liens avec les parents (dont la demande de retrait), et la remise d'une évaluation commencée.
+_EXEMPT_PREFIXES = ("/api/v1/auth/", "/api/v1/notifications", "/api/v1/parental", "/api/v1/links")
+
+
+def _parental_exempt(path: str) -> bool:
+    return path.startswith(_EXEMPT_PREFIXES) or (path.startswith("/api/v1/mock-attempts/") and path.endswith("/submit"))
 
 
 def require_verified(user: User = Depends(get_current_user)) -> User:

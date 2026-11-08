@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_from: str | None = None
     brevo_api_key: str | None = None
+    # État des sauvegardes dans l'administration : dépôt « propriétaire/nom » et jeton GitHub en lecture seule (Actions: read).
+    backup_repo: str | None = None
+    backup_status_token: str | None = None
     support_email: str | None = None  # boîte qui reçoit les demandes d'assistance (défaut : smtp_from)
     # Adresse publique du site : sert à construire les liens envoyés par e-mail.
     app_url: str = "http://localhost:3000"
