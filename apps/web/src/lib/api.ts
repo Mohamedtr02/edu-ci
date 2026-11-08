@@ -27,6 +27,8 @@ function detailToText(detail: unknown, status?: number): string {
 
 /** Émis quand l'API répond 401 (session expirée) : l'application renvoie vers la connexion. */
 export const UNAUTHORIZED_EVENT = "edu-ci:unauthorized";
+/** Émis après chaque modification réussie : les données affichées se rechargent d'elles-mêmes. */
+export const CHANGED_EVENT = "edu-ci:changed";
 
 export async function api<T = any>(
   path: string,
@@ -50,7 +52,10 @@ export async function api<T = any>(
   } catch {
     throw new ApiError(0, "Connexion impossible. Vérifie ta connexion Internet et réessaie.");
   }
-  if (res.status === 204) return undefined as T;
+  if (res.status === 204) {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED_EVENT));
+    return undefined as T;
+  }
   let data: any = null;
   try {
     data = await res.json();
@@ -61,6 +66,8 @@ export async function api<T = any>(
     window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   }
   if (!res.ok) throw new ApiError(res.status, detailToText(data?.detail, res.status), data);
+  const method = opts.method ?? (opts.body !== undefined || opts.form ? "POST" : "GET");
+  if (method !== "GET" && typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED_EVENT));
   return data as T;
 }
 

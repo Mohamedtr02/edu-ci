@@ -25,9 +25,11 @@ def test_registration_sends_a_single_use_verification_link(client, make_user):
     student = make_user("student", verified=False)
     email = student.user["email"]
     assert student.user["email_verified"] is False and "Confirme ton adresse" in mailer.outbox[-1]["subject"]
-    # Actions qui engagent d'autres personnes : adresse vérifiée exigée
+    # Avant confirmation : plateforme fermée, seul le compte reste accessible (renvoi du lien, déconnexion)
     r = student.post("/classes/join", {"code": "ABCDEF"})
-    assert r.status_code == 403 and "Vérifie" in r.json()["detail"]
+    assert r.status_code == 403 and "Confirme d'abord ton adresse" in r.json()["detail"]
+    assert student.get("/progress").status_code == 403 and student.get("/courses").status_code == 403
+    assert student.get("/auth/me").status_code == 200
     # Renvoi : l'ancien lien est annulé, seul le nouveau marche
     old = last_link(email)
     assert student.post("/auth/resend-verification").status_code == 202

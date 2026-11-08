@@ -12,7 +12,7 @@ from app.core.time import utcnow
 from app.db.session import get_db
 from app.models import SupportRequest, User
 from app.services import audit
-from app.services.mailer import send_safely
+from app.services.mailer import MailError, send, send_safely
 
 router = APIRouter(prefix="/admin", tags=["administration"])
 admin_only = require_roles("admin")
@@ -67,6 +67,24 @@ def set_status(request_id: int, status: str, admin: User = Depends(admin_only), 
     r.status = status if status == "closed" or not r.reply else "answered"
     db.commit()
     return _out(db, r)
+
+
+@router.get("/email")
+def email_status(_: User = Depends(admin_only)):
+    """Configuration de l'envoi (sans aucun secret : seulement « renseigné » ou non)."""
+    return {"backend": settings.email_backend, "smtp_host": settings.smtp_host, "smtp_port": settings.smtp_port,
+            "smtp_user": settings.smtp_user, "smtp_from": settings.smtp_from, "smtp_password_set": bool(settings.smtp_password),
+            "brevo_api_key_set": bool(settings.brevo_api_key), "app_url": settings.app_url}
+
+
+@router.post("/email/test")
+def email_test(admin: User = Depends(admin_only)):
+    """Envoie tout de suite un e-mail à l'adresse du super administrateur et renvoie l'erreur exacte en cas d'échec."""
+    try:
+        send(admin.email, "Test d'envoi Edu-CI", "Si tu lis ce message, l'envoi des e-mails fonctionne.")
+    except MailError as e:
+        return {"ok": False, "error": str(e)[:500]}
+    return {"ok": True, "detail": f"E-mail envoyé à {admin.email}. Regarde aussi dans les courriers indésirables."}
 
 
 @router.get("/backups")

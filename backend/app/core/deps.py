@@ -30,12 +30,19 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise HTTPException(status_code=401, detail="Compte introuvable ou désactivé.")
     if token_version != (user.token_version or 0):  # mot de passe changé depuis : session révoquée
         raise HTTPException(status_code=401, detail="Session expirée. Reconnecte-toi.")
+    if user.email and not user.email_verified and not request.url.path.startswith(_UNVERIFIED_OPEN):
+        raise HTTPException(status_code=403, detail=EMAIL_NOT_VERIFIED)
     if user.role == "student" and not _parental_exempt(request.url.path):
         from app.services.parental import enforce
 
         enforce(db, user)  # autorisations parentales : temps compté, accès bloqué hors plage ou au-delà de la durée (423)
     return user
 
+
+EMAIL_NOT_VERIFIED = ("Confirme d'abord ton adresse e-mail : ouvre le lien reçu (pense aux courriers indésirables) "
+                      "ou demande un nouveau lien.")
+# Avant confirmation de l'adresse : seulement le compte (renvoi du lien, changement d'adresse, déconnexion).
+_UNVERIFIED_OPEN = ("/api/v1/auth/",)
 
 # Restent ouverts malgré les autorisations parentales : compte et déconnexion, notifications, état des autorisations,
 # liens avec les parents (dont la demande de retrait), et la remise d'une évaluation commencée.

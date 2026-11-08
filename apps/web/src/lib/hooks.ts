@@ -1,24 +1,27 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText } from "./api";
+import { api, CHANGED_EVENT, errorText } from "./api";
+
+const REFRESH_MS = 60_000;
 
 type Query = Record<string, string | number | boolean | null | undefined>;
 
-export function useApi<T = any>(path: string | null, query?: Query) {
+/** live : false pour une page qui modifie sans cesse ses propres données (éditeur à sauvegarde automatique). */
+export function useApi<T = any>(path: string | null, query?: Query, { live = true }: { live?: boolean } = {}) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(path !== null);
   const seq = useRef(0);
   const key = path === null ? null : path + JSON.stringify(query ?? {});
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (path === null) {
       setData(null);
       setLoading(false);
       return;
     }
     const mine = ++seq.current;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const res = await api<T>(path, { query });
       if (mine === seq.current) {
@@ -26,7 +29,8 @@ export function useApi<T = any>(path: string | null, query?: Query) {
         setError(null);
       }
     } catch (e) {
-      if (mine === seq.current) setError(errorText(e));
+      // rechargement en arrière-plan : on garde l'affichage plutôt qu'une erreur passagère
+      if (mine === seq.current && !silent) setError(errorText(e));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
@@ -37,7 +41,24 @@ export function useApi<T = any>(path: string | null, query?: Query) {
     load();
   }, [load]);
 
-  return { data, error, loading, reload: load, setData };
+  // Données à jour sans actualiser la page : après une modification, au retour sur l'onglet, et toutes les 60 s.
+  useEffect(() => {
+    if (key === null || !live) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") load(true);
+    };
+    window.addEventListener(CHANGED_EVENT, refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const t = setInterval(refresh, REFRESH_MS);
+    return () => {
+      window.removeEventListener(CHANGED_EVENT, refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      clearInterval(t);
+    };
+  }, [key, load, live]);
+
+  const reload = useCallback(() => load(), [load]);
+  return { data, error, loading, reload, setData };
 }
 
 /** Exécute une action asynchrone avec état d'attente et message d'erreur. */

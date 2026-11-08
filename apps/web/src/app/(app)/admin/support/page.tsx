@@ -36,6 +36,32 @@ function Request({ r, onDone }: { r: any; onDone: () => void }) {
   );
 }
 
+/** Diagnostic de l'envoi des e-mails : configuration (sans secret) et envoi de test avec l'erreur exacte. */
+function EmailCheck() {
+  const cfg = useApi<any>("/admin/email", undefined, { live: false });
+  const [result, setResult] = useState<{ ok: boolean; detail?: string; error?: string } | null>(null);
+  const a = useAction();
+  const c = cfg.data;
+  return (
+    <details className="card">
+      <summary><strong>Envoi des e-mails</strong> <span className="muted small">— configuration et test</span></summary>
+      {c && (
+        <ul className="small mt">
+          <li>Mode : <code>{c.backend}</code>{c.backend === "console" && " (les e-mails ne partent pas : ils restent dans le journal du serveur)"}</li>
+          {c.backend === "smtp" && <li>Serveur : <code>{c.smtp_host}:{c.smtp_port}</code> · identifiant <code>{c.smtp_user}</code> · mot de passe {c.smtp_password_set ? "renseigné" : <strong>absent</strong>}</li>}
+          {c.backend === "brevo" && <li>Clé API Brevo : {c.brevo_api_key_set ? "renseignée" : <strong>absente</strong>}</li>}
+          <li>Expéditeur : <code>{c.smtp_from || "—"}</code> · liens vers <code>{c.app_url}</code></li>
+        </ul>
+      )}
+      <ErrorBox message={a.error} />
+      {result && (result.ok ? <Notice kind="success">{result.detail}</Notice> : <div className="alert" role="alert"><strong>Échec :</strong> <code style={{ wordBreak: "break-word" }}>{result.error}</code></div>)}
+      <button className="btn sm primary" disabled={a.busy} onClick={() => a.run(async () => setResult(await api("/admin/email/test", { method: "POST" })))}>
+        {a.busy ? "Envoi…" : "M'envoyer un e-mail de test"}
+      </button>
+    </details>
+  );
+}
+
 export default function SupportAdminPage() {
   const { user } = useAuth();
   const [status, setStatus] = useState("open");
@@ -51,6 +77,7 @@ export default function SupportAdminPage() {
         <option value="all">Tout</option>
       </select>
       <Notice kind="info">Ne demande jamais de mot de passe par e-mail. Pour un compte enfant ou un parent à retirer, passe par « Comptes &amp; demandes ».</Notice>
+      <EmailCheck />
       <ErrorBox message={error} onRetry={reload} />
       {loading && !data ? <Loading /> : data && data.length === 0 ? <Empty>Aucune demande.</Empty> : (
         <ul className="list card mt">{data?.map((r) => <Request key={r.id} r={r} onDone={reload} />)}</ul>

@@ -63,7 +63,7 @@ function tikzSources(blocks: Block[]): string[] {
 export default function EditorPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const { data, error, loading, setData } = useApi<EditData>(`/lessons/${id}/edit`);
+  const { data, error, loading, setData } = useApi<EditData>(`/lessons/${id}/edit`, undefined, { live: false });
   if (loading && !data) return <Loading />;
   if (error) return <ErrorBox message={error} />;
   if (!data || !user) return null;

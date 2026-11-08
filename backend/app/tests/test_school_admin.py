@@ -3,7 +3,7 @@ statistiques, isolation."""
 from datetime import timedelta
 
 from app.core.time import utcnow
-from app.models import ParentInvite, User
+from app.models import ParentInvite, School, User
 from app.tests.conftest import Actor, SessionLocal
 
 FORM = {"name": "Lycée Moderne d'Abobo", "city": "Abidjan", "contact_phone": "2720000000", "full_name": "Mme Proviseure",
@@ -20,7 +20,9 @@ def register_head(client, email="proviseure@example.com", verified=True) -> tupl
             s.get(User, body["user"]["id"]).email_verified_at = utcnow()
             s.commit()
     head = Actor(client, body["user"], body["access_token"])
-    return head, head.get("/schools/mine").json()[0]["id"]
+    with SessionLocal() as s:
+        sid = s.query(School).filter_by(requested_by=head.id).one().id
+    return head, sid
 
 
 def active_head(client, make_admin, make_user, email="proviseure@example.com"):
@@ -36,11 +38,18 @@ def active_head(client, make_admin, make_user, email="proviseure@example.com"):
 
 def test_public_registration_waits_for_verification(client, make_admin):
     head, sid = register_head(client, verified=False)
+    assert head.get("/schools/mine").status_code == 403  # adresse à confirmer d'abord
+    with SessionLocal() as s:
+        s.get(User, head.id).email_verified_at = utcnow()
+        s.commit()
     mine = head.get("/schools/mine").json()[0]
     assert mine["status"] == "pending" and mine["my_role"] == "admin" and mine["my_status"] == "pending"
     assert head.get(f"/schools/{sid}").status_code == 404  # rien à gérer avant l'activation
     assert head.post("/classes", {"name": "6e A", "level": "6e"}).status_code == 403  # pas un enseignant
     assert head.post("/schools/join", {"code": "ABCDEF"}).status_code == 403
+    with SessionLocal() as s:
+        s.get(User, head.id).email_verified_at = None
+        s.commit()
     admin = make_admin()
     listed = [s for s in admin.get("/admin/schools?status=pending").json() if s["id"] == sid][0]
     assert listed["requester_role"] == "school_admin" and listed["requester_verified"] is False

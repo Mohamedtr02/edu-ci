@@ -113,3 +113,14 @@ def test_support_inbox_and_independent_filter(client, make_admin, make_user, db,
     alone = make_user("teacher", subject="francais")
     ids = {u["id"] for u in admin.get("/admin/accounts?scope=independent&role=teacher").json()}
     assert alone.id in ids and member.id not in ids
+
+
+def test_email_diagnostic_never_shows_secrets(make_admin, make_user, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "smtp_password", "secret-qui-ne-doit-pas-sortir")
+    admin = make_admin()
+    cfg = admin.get("/admin/email").json()
+    assert cfg["smtp_password_set"] is True and "secret-qui-ne-doit-pas-sortir" not in str(cfg)
+    assert admin.post("/admin/email/test").json()["ok"] is True  # mode test : boîte locale
+    assert make_user("teacher").post("/admin/email/test").status_code == 403

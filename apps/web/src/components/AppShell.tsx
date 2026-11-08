@@ -105,7 +105,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const items = NAV[user.role];
-  const verifyBanner = !user.email_verified && <VerifyBanner email={user.email ?? ""} />;
+  const mustVerify = !!user.email && !user.email_verified;
   const mfaBanner = user.role === "admin" && !user.mfa_enabled && (
     <div className="alert" role="status" style={{ marginBottom: "1rem" }}>
       <strong>Double authentification obligatoire.</strong> Active-la dans <Link href="/account">Mon compte</Link> pour utiliser l&apos;administration.
@@ -171,9 +171,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <main className="main" id="contenu">
-        {verifyBanner}
         {mfaBanner}
-        {blocked ? (
+        {mustVerify && pathname !== "/account" ? (
+          <VerifyScreen email={user.email ?? ""} />
+        ) : blocked ? (
           <div className="card stack" role="alert" style={{ maxWidth: 560 }}>
             <h1>Pause 🌙</h1>
             <p>{parental.data?.reason}</p>
@@ -188,14 +189,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Adresse pas encore confirmée : rappel discret, avec renvoi du lien. */
-function VerifyBanner({ email }: { email: string }) {
+/** Adresse pas encore confirmée : la plateforme reste fermée jusqu'à l'ouverture du lien reçu. */
+function VerifyScreen({ email }: { email: string }) {
+  const { refresh } = useAuth();
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Lien ouvert dans un autre onglet : on revérifie dès le retour sur celui-ci.
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [refresh]);
   return (
-    <div className="alert" role="status" style={{ marginBottom: "1rem" }}>
-      Confirme ton adresse <strong>{email}</strong> en ouvrant le lien reçu par e-mail : c&apos;est nécessaire pour rejoindre une classe ou associer
-      un parent.{" "}
+    <div className="card stack" role="status" style={{ maxWidth: 560 }}>
+      <h1>Confirme ton adresse e-mail</h1>
+      <p>
+        Nous avons envoyé un lien à <strong>{email}</strong>. Ouvre-le pour accéder à Edu-CI. Pense à regarder dans les courriers indésirables ;
+        le lien est valable 48 heures.
+      </p>
+      <div className="row" style={{ flexWrap: "wrap" }}>
       {msg ? (
         <span>{msg}</span>
       ) : (
@@ -215,8 +227,11 @@ function VerifyBanner({ email }: { email: string }) {
         >
           {busy ? "Envoi…" : "Renvoyer l'e-mail"}
         </button>
-      )}{" "}
-      <Link href="/account">Changer d&apos;adresse</Link>
+      )}
+        <button className="btn sm" onClick={() => refresh()}>J&apos;ai confirmé mon adresse</button>
+        <Link className="btn sm" href="/account">Changer d&apos;adresse</Link>
+      </div>
+      <p className="muted small">Rien reçu après quelques minutes ? Écris à l&apos;<Link href="/assistance">assistance</Link>.</p>
     </div>
   );
 }
