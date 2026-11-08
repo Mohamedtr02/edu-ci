@@ -30,17 +30,17 @@ services:
       - key: EMAIL_BACKEND
         value: smtp
       - key: SMTP_HOST
-        value: smtp.gmail.com
+        value: smtp-relay.brevo.com
       - key: SMTP_PORT
         value: "587"
       - key: SMTP_USER
-        value: edu.ci.information@gmail.com
+        value: c2045c001@smtp-brevo.com
       - key: SMTP_FROM
         value: edu.ci.information@gmail.com
       - key: SUPPORT_EMAIL
         value: edu.ci.information@gmail.com
       - key: SMTP_PASSWORD
-        sync: false # mot de passe d'application Gmail
+        sync: false # clé SMTP Brevo (xsmtpsib-…), à saisir dans Render uniquement
       - key: APP_URL
         value: https://edu-ci-web.onrender.com # adresse publique du site (liens des e-mails)
       # Service de compilation LaTeX ci-dessous (adresse publique, protégée par le jeton partagé)
