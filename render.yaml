@@ -27,8 +27,11 @@ services:
       - key: AI_PROVIDER
         value: local
       # E-mails (vérification, mot de passe oublié, assistance). Le mot de passe se saisit dans Render, jamais ici.
+      # « brevo » : API web de Brevo (port 443). Render gratuit bloque les ports SMTP (587).
       - key: EMAIL_BACKEND
-        value: smtp
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false # clé API Brevo (xkeysib-…), à saisir dans Render uniquement
       - key: SMTP_HOST
         value: smtp-relay.brevo.com
       - key: SMTP_PORT
